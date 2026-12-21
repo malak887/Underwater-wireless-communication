@@ -3,11 +3,10 @@ import { Mic, Upload, Send, Settings, Waves, Radio, Sun, X, SlidersHorizontal } 
 import Rov from './components/Rov'
 import DiagramPopup, { type PopupKind, type Channel } from './components/DiagramPopup'
 import { computeLink } from './sim/link'
-import { loadCodec2, prepareSpeechPayload } from './sim/codec2'
-import type { Codec2Module } from 'arkszept-js-media/src/arkszept_codec2.js'
+import { preparePcmPayload } from './sim/pcm'
 
 const CHANNEL_META: Record<Channel, { icon: typeof Waves; color: string; note: string }> = {
-  Acoustic: { icon: Waves, color: '#7DD3E0', note: 'Pressure waves · long reach' },
+  Acoustic: { icon: Waves, color: '#7DD3E0', note: 'Pressure waves · high-rate demo model' },
   RF: { icon: Radio, color: '#B7D7A8', note: 'EM field · fades fast in water' },
   Laser: { icon: Sun, color: '#7EC8E3', note: 'Narrow optical beam · line of sight' },
 }
@@ -32,6 +31,7 @@ function clamp(n: number, a: number, b: number) {
 }
 
 function formatBer(ber: number) {
+  if (ber <= 0) return '0'
   if (ber >= 0.1) return ber.toFixed(2)
   const exp = Math.floor(Math.log10(ber))
   const mant = ber / Math.pow(10, exp)
@@ -50,8 +50,6 @@ export default function App() {
   const [noise, setNoise] = useState(4) // 0-10
   const [speed, setSpeed] = useState(0.5) // m/s relative
   const [message, setMessage] = useState<MessageSource>(null)
-  const [codec2, setCodec2] = useState<Codec2Module | null>(null)
-  const [codecError, setCodecError] = useState<string | null>(null)
   const [recording, setRecording] = useState(false)
   const [recordError, setRecordError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -64,17 +62,6 @@ export default function App() {
   const recordChunksRef = useRef<Blob[]>([])
   const recordStreamRef = useRef<MediaStream | null>(null)
 
-  useEffect(() => {
-    let active = true
-    loadCodec2().then((module) => {
-      if (active) setCodec2(module)
-    }).catch((error: unknown) => {
-      console.error(error)
-      if (active) setCodecError(error instanceof Error ? error.message : String(error))
-    })
-    return () => { active = false }
-  }, [])
-
   const minX = 170
   const maxX = 1270
   const minGap = 220
@@ -85,19 +72,16 @@ export default function App() {
     return Math.round((px / 10) * 10) / 10
   }, [txX, rxX])
 
-  const speechPayload = useMemo(() => {
-    if (!codec2) return null
+  const pcmPayload = useMemo(() => {
     const msg = message ?? { name: 'default-tone', samples: DEFAULT_MESSAGE.samples, sampleRate: DEFAULT_MESSAGE.sampleRate }
-    return prepareSpeechPayload(codec2, msg.samples, msg.sampleRate)
-  }, [codec2, message])
+    return preparePcmPayload(msg.samples, msg.sampleRate)
+  }, [message])
 
   const link = useMemo(() => {
-    if (!codec2 || !speechPayload) return null
     const msg = message ?? { name: 'default-tone', samples: DEFAULT_MESSAGE.samples, sampleRate: DEFAULT_MESSAGE.sampleRate }
     return computeLink({
       channel,
-      codec2,
-      speechPayload,
+      pcmPayload,
       distanceM,
       powerW: power,
       noise0to10: noise,
@@ -105,9 +89,8 @@ export default function App() {
       speedMps: speed,
       messageSamples: msg.samples,
       messageSampleRate: msg.sampleRate,
-      messageName: msg.name,
     })
-  }, [codec2, speechPayload, channel, distanceM, power, noise, water, speed, message])
+  }, [pcmPayload, channel, distanceM, power, noise, water, speed, message])
 
   const clientToSvgX = useCallback((clientX: number) => {
     const svg = svgRef.current
@@ -263,16 +246,6 @@ export default function App() {
       if (recordStreamRef.current) { recordStreamRef.current.getTracks().forEach((t) => t.stop()) }
     }
   }, [])
-
-  if (!link) {
-    return (
-      <div className="app">
-        <p role={codecError ? 'alert' : 'status'} style={{ padding: 32, color: '#31505B' }}>
-          {codecError ? `Speech codec failed to load: ${codecError}` : 'Loading Codec2 speech codec…'}
-        </p>
-      </div>
-    )
-  }
 
   const readout = link.readout
   const linkOpacity = clamp(1.1 - distanceM / 140, 0.15, 1)

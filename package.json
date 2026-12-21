@@ -6,11 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node scripts/verify.cjs && node scripts/verify-codec.mjs && node scripts/verify-speech-link.mjs",
+    "test": "node scripts/verify.cjs && node scripts/verify-pcm.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
-    "arkszept-js-media": "1.3.3",
     "katex": "^0.16.11",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
