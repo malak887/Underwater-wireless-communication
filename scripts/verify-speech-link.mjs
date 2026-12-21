@@ -25,7 +25,7 @@ try {
   }
   const speechPayload = prepareSpeechPayload(codec2, source, sampleRate)
   assert.ok(speechPayload.encoded.length > 0)
-  assert.equal(speechPayload.encoded.length, speechPayload.frameCount * 4)
+  assert.equal(speechPayload.encoded.length, speechPayload.frameCount * 8)
   const shortPayload = prepareSpeechPayload(codec2, new Float32Array([0.25]), sampleRate)
   assert.equal(shortPayload.frameCount, 1, 'sub-frame clips should be padded to one frame')
 
@@ -44,6 +44,8 @@ try {
     })
     assert.ok(result.readout.ber < 0.05, `${channel} BER should be low at 25 m`)
     assert.equal(result.audioSampleRate, 8000)
+    assert.equal(result.meta.codecBitRate, 3200)
+    assert.equal(result.meta.codecTransportBitRate, 3200)
     assert.ok(result.recoveredAudio.length >= speechPayload.decoded.length)
     assert.ok(result.recoveredAudio.some((sample) => Math.abs(sample) > 0))
   }

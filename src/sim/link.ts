@@ -3,13 +3,14 @@ import { rfAlphaNpPerM, rfReceivedPowerW, rfDelayMs } from './rf'
 import { opticalReceivedPowerW, opticalSnrDb, opticalDelayMs, BEAM_ATTENUATION_PER_M } from './optical'
 import { berBfskNoncoherent, berBpskCoherent, berOok } from './comm'
 import {
-  CODEC2_BYTES_PER_FRAME_700C,
-  CODEC2_FRAME_MS_700C,
-  CODEC2_SAMPLES_PER_FRAME_700C,
+  CODEC2_BIT_RATE_3200,
+  CODEC2_BYTES_PER_FRAME_3200,
+  CODEC2_FRAME_MS_3200,
+  CODEC2_SAMPLES_PER_FRAME_3200,
   CODEC2_SAMPLE_RATE,
   bitsToBytes,
   bytesToBits,
-  decodeSpeech700C,
+  decodeSpeech3200,
 } from './codec2'
 import type { SpeechPayload } from './codec2'
 import type { Codec2Module } from 'arkszept-js-media/src/arkszept_codec2.js'
@@ -69,6 +70,10 @@ function pcm16ToFloat(samples: Int16Array): Float32Array {
   const out = new Float32Array(samples.length)
   for (let i = 0; i < samples.length; i++) out[i] = samples[i] / 32768
   return out
+}
+
+function codecSummary(frameCount: number, bitCount: number): string {
+  return `Codec2 3200: ${frameCount} speech frames at ${CODEC2_FRAME_MS_3200} ms each (${bitCount} transmitted bits, ${CODEC2_BIT_RATE_3200} bit/s codec and transport rate).`
 }
 
 function resampleTo(src: Float32Array, srcRate: number, dstRate: number, dstLength: number): Float32Array {
@@ -226,20 +231,20 @@ export function computeLink(params: {
   const originalPlayback = prepareOriginalPlayback(messageSamples, messageSampleRate, msg, CODEC2_SAMPLE_RATE)
   const frameCount = speechPayload.frameCount
   const sourceDurationSec = sourceSamples.length / sourceSampleRate
-  meta.codec = 'Codec2 700C'
+  meta.codec = 'Codec2 3200'
   meta.codecSampleRate = CODEC2_SAMPLE_RATE
   meta.codecFrames = frameCount
-  meta.codecFrameMs = CODEC2_FRAME_MS_700C
-  meta.codecFrameSamples = CODEC2_SAMPLES_PER_FRAME_700C
-  meta.codecBytesPerFrame = CODEC2_BYTES_PER_FRAME_700C
-  meta.codecBitRate = 700
-  meta.codecTransportBitRate = 800
+  meta.codecFrameMs = CODEC2_FRAME_MS_3200
+  meta.codecFrameSamples = CODEC2_SAMPLES_PER_FRAME_3200
+  meta.codecBytesPerFrame = CODEC2_BYTES_PER_FRAME_3200
+  meta.codecBitRate = CODEC2_BIT_RATE_3200
+  meta.codecTransportBitRate = CODEC2_BYTES_PER_FRAME_3200 * 8 * 1000 / CODEC2_FRAME_MS_3200
   meta.sourceDurationSec = sourceDurationSec
 
   if (channel === 'Acoustic') {
     const fkHz = 12
-    const bandwidthHz = 4000
-    const bitRate = 2000
+    const bandwidthHz = 8000
+    const bitRate = 4000
     const shipping = 0.5
     const windMs = (noise0to10 / 10) * 15
     const sl = sourceLevelDb(powerW, 0)
@@ -331,7 +336,7 @@ export function computeLink(params: {
     let err = 0; for (let i = 0; i < nBits; i++) if (recovered[i] !== commBits[i]) err++
     const berSim = err / nBits
     const recoveredWave = bitsToWave(recovered, spb)
-    const recoveredAudio = pcm16ToFloat(decodeSpeech700C(codec2, bitsToBytes(recovered)))
+    const recoveredAudio = pcm16ToFloat(decodeSpeech3200(codec2, bitsToBytes(recovered)))
 
     meta.sl = sl; meta.tl = tl; meta.nl = nl; meta.fkHz = fkHz; meta.bandwidthHz = bandwidthHz; meta.cSound = cSound; meta.f0 = f0; meta.f1 = f1; meta.windMs = windMs
     meta.echoDelay1Samples = delays[1]; meta.echoDelay2Samples = delays[2]; meta.echoGain1 = gains[1]; meta.echoGain2 = gains[2]
@@ -371,7 +376,7 @@ export function computeLink(params: {
       audioSampleRate: CODEC2_SAMPLE_RATE,
       originalSampleRate: originalPlayback.sampleRate,
       airtimeSeconds: nBits / bitRate,
-      airtimeNote: `Codec2 700C: ${frameCount} speech frames at 40 ms each (${nBits} transmitted bits, 800 bit/s after byte framing; codec rate 700 bit/s). Acoustic symbols are simulated at ${bitRate} bit/s; airtime: ${(nBits/bitRate).toFixed(3)} s.`,
+      airtimeNote: `${codecSummary(frameCount, nBits)} Acoustic symbols are simulated at ${bitRate} bit/s; airtime: ${(nBits/bitRate).toFixed(3)} s.`,
       meta,
     }
   }
@@ -381,7 +386,7 @@ export function computeLink(params: {
     const sigma = 4
     const epsR = 80
     const fHz = 10000
-    const bandwidthHz = 1000
+    const bandwidthHz = 4000
     const tempK = 293
     const noiseFigureLinear = 10
     const gainLinear = 1e-3
@@ -392,10 +397,11 @@ export function computeLink(params: {
     const snrLin = (prW / (K_B * tempK * bandwidthHz * noiseFigureLinear)) / extraNoise
     const snrDb = 10 * Math.log10(Math.max(1e-30, snrLin))
     const delayMs = rfDelayMs(d, sigma, epsR, fHz)
-    const berTheory = clamp(berBpskCoherent(snrLin), 1e-9, 0.5)
+    const bitRate = 4000
+    const ebn0Lin = snrLin * (bandwidthHz / bitRate)
+    const berTheory = clamp(berBpskCoherent(ebn0Lin), 1e-9, 0.5)
 
-    const bitRate = 1000
-    const sampleRate = 16000
+    const sampleRate = 64000
     const spb = Math.round(sampleRate / bitRate)
     const total = nBits * spb
     const bitWave = bitsToWave(commBits, spb)
@@ -418,7 +424,7 @@ export function computeLink(params: {
     for (let i=0;i<nBits;i++){ let acc=0; for(let j=0;j<spb;j++) acc+=sync[i*spb+j]; recovered.push(acc>=0?1:0) }
     let err=0; for(let i=0;i<nBits;i++) if(recovered[i]!==commBits[i]) err++
     const recoveredWave = bitsToWave(recovered, spb)
-    const recoveredAudio = pcm16ToFloat(decodeSpeech700C(codec2, bitsToBytes(recovered)))
+    const recoveredAudio = pcm16ToFloat(decodeSpeech3200(codec2, bitsToBytes(recovered)))
 
     meta.sigma=sigma; meta.epsR=epsR; meta.fHz=fHz; meta.bandwidthHz=bandwidthHz; meta.gainLinear=gainLinear; meta.referenceDistanceM=1; meta.noiseFigureDb=10; meta.alphaNpPerM=alpha; meta.alphaDbPerM=alpha*20*Math.log10(Math.E); meta.prW=prW
     const readout: Readout = { receivedDbm, snrDb, delayMs, ber: clamp(err>0?err/nBits:berTheory,1e-9,0.5), berTheory }
@@ -453,7 +459,7 @@ export function computeLink(params: {
       audioSampleRate: CODEC2_SAMPLE_RATE,
       originalSampleRate: originalPlayback.sampleRate,
       airtimeSeconds: nBits/bitRate,
-      airtimeNote: `Codec2 700C: ${frameCount} speech frames at 40 ms each (${nBits} transmitted bits, 800 bit/s after byte framing; codec rate 700 bit/s). RF symbols are simulated at ${bitRate} bit/s; airtime: ${(nBits/bitRate).toFixed(3)} s.`,
+      airtimeNote: `${codecSummary(frameCount, nBits)} RF symbols are simulated at ${bitRate} bit/s; airtime: ${(nBits/bitRate).toFixed(3)} s.`,
       meta,
     }
   }
@@ -471,7 +477,7 @@ export function computeLink(params: {
 
   // visual simulation at reduced rate; report real airtime at 1 Mbit/s
   const realBitRate = 1000000
-  const bitRate = 2000
+  const bitRate = 4000
   const sampleRate = 48000
   const spb = Math.round(sampleRate/bitRate)
   const total = nBits * spb
@@ -499,7 +505,7 @@ export function computeLink(params: {
   for (let i=0;i<nBits;i++){ let acc=0; for(let j=0;j<spb;j++) acc+=sync[i*spb+j]; recovered.push((acc/spb) >= onLevel*0.5 ? 1:0) }
   let err=0; for(let i=0;i<nBits;i++) if(recovered[i]!==commBits[i]) err++
   const recoveredWave = bitsToUnipolar(recovered, spb)
-  const recoveredAudio = pcm16ToFloat(decodeSpeech700C(codec2, bitsToBytes(recovered)))
+  const recoveredAudio = pcm16ToFloat(decodeSpeech3200(codec2, bitsToBytes(recovered)))
 
   meta.cPerM=cPerM; meta.prW=prW; meta.responsivity=0.4; meta.pbg=pbg; meta.fullBeamDeg=10; meta.apertureM=0.05
   const readout: Readout = { receivedDbm, snrDb, delayMs, ber: clamp(err>0?err/nBits:berTheory,1e-9,0.5), berTheory }
@@ -534,7 +540,7 @@ export function computeLink(params: {
     audioSampleRate: CODEC2_SAMPLE_RATE,
     originalSampleRate: originalPlayback.sampleRate,
     airtimeSeconds: nBits/realBitRate,
-    airtimeNote: `Codec2 700C: ${frameCount} speech frames at 40 ms each (${nBits} transmitted bits, 800 bit/s after byte framing; codec rate 700 bit/s). Visual symbols are simulated at ${bitRate} bit/s; optical airtime at ${realBitRate.toLocaleString()} bit/s: ${(nBits/realBitRate).toExponential(2)} s.`,
+    airtimeNote: `${codecSummary(frameCount, nBits)} Visual symbols are simulated at ${bitRate} bit/s; optical airtime at ${realBitRate.toLocaleString()} bit/s: ${(nBits/realBitRate).toExponential(2)} s.`,
     meta,
   }
 }

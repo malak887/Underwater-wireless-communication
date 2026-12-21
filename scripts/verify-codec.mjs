@@ -6,12 +6,12 @@ const binary = atob(CODEC2_WASM_B64)
 const wasmBinary = Uint8Array.from(binary, (char) => char.charCodeAt(0))
 const codec = await createCodec2({ wasmBinary })
 
-const encoder = codec._c2_create(3)
-assert.ok(encoder, 'Codec2 700C encoder should initialize')
+const encoder = codec._c2_create(0)
+assert.ok(encoder, 'Codec2 3200 encoder should initialize')
 const samplesPerFrame = codec._c2_samples_per_frame(encoder)
 const bytesPerFrame = codec._c2_bytes_per_frame(encoder)
-assert.equal(samplesPerFrame, 320, '700C should encode 40 ms frames at 8 kHz')
-assert.equal(bytesPerFrame, 4, '700C frames should occupy four transport bytes')
+assert.equal(samplesPerFrame, 160, '3200 mode should encode 20 ms frames at 8 kHz')
+assert.equal(bytesPerFrame, 8, '3200 mode frames should occupy eight transport bytes')
 
 const frameCount = 5
 const input = new Int16Array(frameCount * samplesPerFrame)
@@ -36,8 +36,8 @@ try {
   codec._free(encodedPointer)
 }
 
-const decoder = codec._c2_create(3)
-assert.ok(decoder, 'Codec2 700C decoder should initialize')
+const decoder = codec._c2_create(0)
+assert.ok(decoder, 'Codec2 3200 decoder should initialize')
 const recovered = new Int16Array(frameCount * samplesPerFrame)
 const encodedFramePointer = codec._malloc(bytesPerFrame)
 const outputPointer = codec._malloc(samplesPerFrame * Int16Array.BYTES_PER_ELEMENT)
@@ -57,4 +57,4 @@ try {
 assert.equal(encoded.length, frameCount * bytesPerFrame)
 assert.ok(recovered.some((sample) => Math.abs(sample) > 1), 'decoded speech should contain signal energy')
 assert.ok(recovered.every(Number.isFinite), 'decoded samples should be finite')
-console.log('PASS Codec2 700C 8 kHz encode/decode round trip')
+console.log('PASS Codec2 3200 8 kHz encode/decode round trip')

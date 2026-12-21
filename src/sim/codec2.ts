@@ -1,11 +1,12 @@
 import { resampleTo8k } from 'arkszept-js-media/src/vos.js'
 import type { Codec2Module } from 'arkszept-js-media/src/arkszept_codec2.js'
 
-export const CODEC2_MODE_700C = 3
+export const CODEC2_MODE_3200 = 0
+export const CODEC2_BIT_RATE_3200 = 3200
 export const CODEC2_SAMPLE_RATE = 8000
-export const CODEC2_FRAME_MS_700C = 40
-export const CODEC2_SAMPLES_PER_FRAME_700C = 320
-export const CODEC2_BYTES_PER_FRAME_700C = 4
+export const CODEC2_FRAME_MS_3200 = 20
+export const CODEC2_SAMPLES_PER_FRAME_3200 = 160
+export const CODEC2_BYTES_PER_FRAME_3200 = 8
 
 export type SpeechPayload = {
   input: Float32Array
@@ -35,10 +36,10 @@ export function loadCodec2(): Promise<Codec2Module> {
   return codecModulePromise
 }
 
-export function encodeSpeech700C(module: Codec2Module, pcm: Int16Array): Uint8Array {
+export function encodeSpeech3200(module: Codec2Module, pcm: Int16Array): Uint8Array {
   if (pcm.length === 0) throw new Error('Codec2 cannot encode an empty speech message.')
-  const state = module._c2_create(CODEC2_MODE_700C)
-  if (!state) throw new Error('Codec2 could not create a 700C encoder.')
+  const state = module._c2_create(CODEC2_MODE_3200)
+  if (!state) throw new Error('Codec2 could not create a 3200 bit/s encoder.')
   const samplesPerFrame = module._c2_samples_per_frame(state)
   const bytesPerFrame = module._c2_bytes_per_frame(state)
   if (samplesPerFrame <= 0 || bytesPerFrame <= 0) {
@@ -79,9 +80,9 @@ export function encodeSpeech700C(module: Codec2Module, pcm: Int16Array): Uint8Ar
   return encoded
 }
 
-export function decodeSpeech700C(module: Codec2Module, encoded: Uint8Array): Int16Array {
-  const state = module._c2_create(CODEC2_MODE_700C)
-  if (!state) throw new Error('Codec2 could not create a 700C decoder.')
+export function decodeSpeech3200(module: Codec2Module, encoded: Uint8Array): Int16Array {
+  const state = module._c2_create(CODEC2_MODE_3200)
+  if (!state) throw new Error('Codec2 could not create a 3200 bit/s decoder.')
   const samplesPerFrame = module._c2_samples_per_frame(state)
   const bytesPerFrame = module._c2_bytes_per_frame(state)
   if (samplesPerFrame <= 0 || bytesPerFrame <= 0 || encoded.length === 0 || encoded.length % bytesPerFrame !== 0) {
@@ -138,13 +139,13 @@ export function prepareSpeechPayload(
     }
   }
 
-  const encoded = encodeSpeech700C(module, inputPcm)
-  const decodedPcm = decodeSpeech700C(module, encoded)
+  const encoded = encodeSpeech3200(module, inputPcm)
+  const decodedPcm = decodeSpeech3200(module, encoded)
   const input = new Float32Array(inputPcm.length)
   const decoded = new Float32Array(decodedPcm.length)
   for (let i = 0; i < inputPcm.length; i++) input[i] = inputPcm[i] / 32768
   for (let i = 0; i < decodedPcm.length; i++) decoded[i] = decodedPcm[i] / 32768
-  return { input, encoded, decoded, frameCount: encoded.length / CODEC2_BYTES_PER_FRAME_700C }
+  return { input, encoded, decoded, frameCount: encoded.length / CODEC2_BYTES_PER_FRAME_3200 }
 }
 
 export function bytesToBits(bytes: Uint8Array): number[] {
