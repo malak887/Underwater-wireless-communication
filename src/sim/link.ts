@@ -1,4 +1,4 @@
-import { transmissionLossDb, sourceLevelDb, noiseLevelDb, acousticSnrDb, medwinSoundSpeedMps, acousticDelayMs, thorpAlphaDbPerKm } from './acoustic'
+import { transmissionLossDb, sourceLevelDb, noiseLevelDb, acousticSnrDb, medwinSoundSpeedMps, acousticDelayMs } from './acoustic'
 import { rfAlphaNpPerM, rfReceivedPowerW, rfDelayMs } from './rf'
 import { opticalReceivedPowerW, opticalSnrDb, opticalDelayMs, BEAM_ATTENUATION_PER_M } from './optical'
 import { berBfskNoncoherent, berBpskCoherent, berOok } from './comm'
@@ -58,50 +58,6 @@ function normalize(x: Float32Array): Float32Array {
   const out = new Float32Array(x.length)
   for (let i = 0; i < x.length; i++) out[i] = x[i] / max
   return out
-}
-
-function take(x: Float32Array, n: number): Float32Array {
-  if (x.length <= n) return x
-  return x.slice(0, n)
-}
-
-function spectrumDb(signal: Float32Array, sampleRate: number, maxBins = 256): { freq: Float32Array; mag: Float32Array } {
-  // Simple DFT magnitude for a small window (real input). Enough for teaching plots.
-  const N = Math.min(signal.length, 512)
-  const start = Math.max(0, Math.floor((signal.length - N) / 2))
-  const bins = Math.min(maxBins, Math.floor(N / 2))
-  const freq = new Float32Array(bins)
-  const mag = new Float32Array(bins)
-  for (let k = 0; k < bins; k++) {
-    let re = 0
-    let im = 0
-    for (let n = 0; n < N; n++) {
-      const w = 0.5 - 0.5 * Math.cos((2 * Math.PI * n) / (N - 1)) // Hann
-      const s = signal[start + n] * w
-      const a = (2 * Math.PI * k * n) / N
-      re += s * Math.cos(a)
-      im -= s * Math.sin(a)
-    }
-    const m = Math.sqrt(re * re + im * im) / N
-    mag[k] = 20 * Math.log10(m + 1e-12)
-    freq[k] = (k * sampleRate) / N
-  }
-  // normalize to 0 dB max
-  let max = -1e9
-  for (let i = 0; i < bins; i++) max = Math.max(max, mag[i])
-  for (let i = 0; i < bins; i++) mag[i] = mag[i] - max
-  return { freq, mag }
-}
-
-function makeSpectrumSeries(input: Float32Array, output: Float32Array, sampleRate: number): BlockSeries {
-  const si = spectrumDb(input, sampleRate)
-  const so = spectrumDb(output, sampleRate)
-  // pack as [freqNormalized0..1, mag] by interleaving in a simple way: store mag in output/input and freq in label via meta; renderer will use sampleRate.
-  // Instead return mag arrays and encode freq as index via sampleRate in a custom field.
-  // We'll store freq in input? easier: create a special series with freq mapped to x by renderer.
-  // Hack-free: put freq in the first array as "input" and magIn as? no.
-  // We'll just return time-domain arrays and let renderer compute spectrum. That keeps BlockSeries simple.
-  return { input, output, sampleRate, labelX: 'Frequency (Hz)', labelY: 'Magnitude (dB)', domain: 'spectrum' }
 }
 
 function bitsToWave(bits: number[], spb: number): Float32Array {

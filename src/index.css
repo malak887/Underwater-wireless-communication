@@ -636,8 +636,10 @@ p, h1, h2, h3, h4, h5, h6 {
 
 /* Water click */
 .water-hit { cursor: pointer; }
+.water-hit:focus-visible { outline: 2px solid #A9E6EF; outline-offset: -4px; }
 .rov-group { cursor: grab; }
 .rov-group:active { cursor: grabbing; }
+.rov-group:focus-visible { outline: 2px solid #F2A900; outline-offset: 4px; }
 
 /* Modal */
 .modal-overlay {

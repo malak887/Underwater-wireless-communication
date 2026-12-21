@@ -20,6 +20,10 @@ export default function Rov({ x, y, label, color, flip, dragging, onPointerDown 
     <g
       transform={`translate(${x} ${y}) scale(${scaleX} 1)`}
       onPointerDown={onPointerDown}
+      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); (e.currentTarget as any).dispatchEvent(new MouseEvent('click', { bubbles: true })) } }}
+      tabIndex={0}
+      role="button"
+      aria-label={`${label === 'Tx' ? 'Transmitter' : 'Receiver'} ROV - click to inspect, drag to move`}
       style={{ cursor: dragging ? 'grabbing' : 'grab' }}
       className="rov-group"
     >

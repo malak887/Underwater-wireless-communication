@@ -111,6 +111,13 @@ export default function App() {
     setSampleIdx((i) => (i + 1) % SAMPLES.length)
   }
 
+  useEffect(() => {
+    if (!showSettings) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowSettings(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [showSettings])
+
   const linkOpacity = clamp(1.1 - distanceM / 140, 0.15, 1)
   const midX = (txX + rxX) / 2
   const linkTopY = rovY - 30
@@ -176,7 +183,7 @@ export default function App() {
         <path d="M0 140 L1440 140" stroke="#D7EFF3" strokeWidth="2" opacity="0.8" />
 
         {/* WATER */}
-        <rect x="0" y="140" width="1440" height="670" fill="url(#waterGrad)" className="water-hit" onClick={() => setPopup('water')} />
+        <rect x="0" y="140" width="1440" height="670" fill="url(#waterGrad)" className="water-hit" onClick={() => setPopup('water')} tabIndex={0} role="button" aria-label="Open underwater channel details" onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPopup('water') } }} />
 
         {/* light rays */}
         <g className="rays" style={{ pointerEvents: 'none' }}>
@@ -544,7 +551,7 @@ export default function App() {
                 <input type="range" min={0} max={5} step={0.1} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} />
               </label>
             </div>
-            <p className="settings-foot">Settings apply to the placeholder readout in Step 1.</p>
+            <p className="settings-foot">Settings affect the live link model and readout.</p>
           </div>
         )}
 

@@ -135,6 +135,20 @@ function computeSpectrum(signal: Float32Array, sampleRate: number) {
 
 function PlotCanvas({ input, output, sampleRate, tab, label }: { input: Float32Array; output: Float32Array; sampleRate: number; tab: Tab; label: string }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const [size, setSize] = useState({ w: 0, h: 0 })
+
+  useEffect(() => {
+    const canvas = ref.current
+    if (!canvas) return
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        const cr = e.contentRect
+        setSize((prev) => (Math.abs(prev.w - cr.width) < 1 && Math.abs(prev.h - cr.height) < 1) ? prev : { w: cr.width, h: cr.height })
+      }
+    })
+    ro.observe(canvas)
+    return () => ro.disconnect()
+  }, [])
 
   useEffect(() => {
     const canvas = ref.current
@@ -303,9 +317,9 @@ function PlotCanvas({ input, output, sampleRate, tab, label }: { input: Float32A
       ctx.strokeStyle = '#1F6F86'; ctx.lineWidth = 2.2
       ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx + 18, ly); ctx.stroke()
     }
-  }, [input, output, sampleRate, tab, label])
+  }, [input, output, sampleRate, tab, label, size.w, size.h])
 
-  return <canvas ref={ref} className="plot-canvas" aria-label={`${label} plot`} />
+  return <canvas ref={ref} className="plot-canvas" aria-label={`${label} ${tab} plot showing input and output signal`} role="img" />
 }
 
 function Eq({ tex }: { tex: string }) {
