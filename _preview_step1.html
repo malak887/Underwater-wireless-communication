@@ -1,0 +1,346 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Underwater Wireless Communication - Step 1</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --deep: #0B2A3A; --water: #1F6F86; --panel: #E8EFF1; --ink: #13242B;
+  --tx: #F2A900; --rx: #E4572E; --foam: #D7EFF3; --muted: #5E7A86;
+  font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  line-height: 1.4; color: var(--ink); background: var(--deep);
+  -webkit-font-smoothing: antialiased;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; }
+body { min-width: 1280px; min-height: 720px; }
+button { font: inherit; color: inherit; background: none; border: none; padding: 0; margin: 0; cursor: pointer; }
+p,h1,h2,h3,h4,h5,h6 { margin:0; }
+.mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+.app { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--deep); }
+.scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select:none; }
+.wave-back { animation: waveDrift 14s ease-in-out infinite alternate; }
+.wave-mid { animation: waveDrift 10s ease-in-out infinite alternate-reverse; }
+.wave-front { animation: waveDrift 8s ease-in-out infinite alternate; animation-delay: -2s; }
+@keyframes waveDrift { from { transform: translateX(-18px); } to { transform: translateX(18px); } }
+.caustics ellipse { animation: caustic 9s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
+.caustics ellipse:nth-child(odd) { animation-direction: alternate-reverse; animation-duration: 11s; }
+@keyframes caustic { from { transform: translateX(-10px) scaleX(0.95); opacity: 0.6; } to { transform: translateX(10px) scaleX(1.05); opacity: 1; } }
+.particle { animation: driftUp linear infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes driftUp { 0%{transform:translateY(0px) translateX(0px); opacity:0.35;} 30%{opacity:0.55;} 50%{transform:translateY(-18px) translateX(6px);} 100%{transform:translateY(-36px) translateX(-4px); opacity:0.2;} }
+.rov-bob { animation: rovBob 5.5s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.rov-bob-b { animation-duration: 6.5s; animation-delay: -1.8s; }
+@keyframes rovBob { 0%,100%{transform:translateY(0px) rotate(0deg);} 25%{transform:translateY(-5px) rotate(-0.3deg);} 50%{transform:translateY(-2px) rotate(0deg);} 75%{transform:translateY(-7px) rotate(0.3deg);} }
+.ping { animation: pingPulse 2.4s ease-out infinite; transform-box: fill-box; transform-origin: left center; }
+@keyframes pingPulse { 0%{opacity:0.55; transform:scaleX(0.92);} 70%{opacity:0.15; transform:scaleX(1.08);} 100%{opacity:0.55; transform:scaleX(0.92);} }
+.acoustic-wave { animation: dashMove 3s linear infinite; }
+@keyframes dashMove { to { stroke-dashoffset: -180; } }
+.hud { position:absolute; inset:0; padding:28px 32px; display:flex; flex-direction:column; justify-content:space-between; pointer-events:none; }
+.hud > * { pointer-events:auto; }
+.masthead { display:flex; justify-content:space-between; align-items:flex-start; pointer-events:none; }
+.masthead > * { pointer-events:auto; }
+.eyebrow { font-size:11px; font-weight:600; letter-spacing:0.22em; text-transform:uppercase; color:#B9D8E0; margin-bottom:6px; }
+.masthead h1 { font-size:32px; font-weight:600; color:#F0F7F9; letter-spacing:-0.01em; line-height:1.1; text-shadow:0 2px 18px rgba(0,0,0,0.25); }
+.status-pill { display:inline-flex; align-items:center; gap:10px; padding:10px 16px; background:rgba(232,239,241,0.1); border:1px solid rgba(232,239,241,0.2); color:#E8EFF1; font-size:13px; font-weight:500; backdrop-filter:blur(6px); border-radius:3px; }
+.status-dot { width:8px; height:8px; border-radius:50%; background:#7FA6B3; box-shadow:0 0 0 3px rgba(127,166,179,0.2); }
+.controls-left { position:absolute; top:110px; left:32px; width:300px; display:flex; flex-direction:column; gap:18px; padding:20px 20px 18px; background:rgba(232,239,241,0.94); color:var(--ink); border:1px solid rgba(19,36,43,0.1); border-radius:4px; box-shadow:0 8px 28px rgba(5,20,30,0.22), 0 1px 2px rgba(5,20,30,0.1); }
+.panel-block { display:flex; flex-direction:column; gap:10px; }
+.panel-label { font-size:10px; font-weight:700; letter-spacing:0.18em; text-transform:uppercase; color:#4E6A75; }
+.channel-switch { display:flex; gap:6px; }
+.channel-btn { flex:1; display:inline-flex; align-items:center; justify-content:center; gap:7px; padding:10px 6px; font-size:12px; font-weight:500; color:#3A5A66; background:transparent; border:1px solid rgba(19,36,43,0.18); border-radius:3px; }
+.channel-btn.active { background:#1F6F86; color:#F2F8FA; border-color:#1F6F86; box-shadow:0 2px 8px rgba(31,111,134,0.25); }
+.channel-note { display:flex; align-items:flex-start; gap:8px; font-size:11px; color:#56707A; line-height:1.5; min-height:32px; }
+.signal-actions { display:flex; flex-direction:column; gap:8px; }
+.action-btn { display:inline-flex; align-items:center; gap:10px; padding:10px 12px; font-size:13px; font-weight:500; color:var(--ink); background:rgba(19,36,43,0.04); border:1px solid rgba(19,36,43,0.16); border-radius:3px; text-align:left; }
+.action-btn.primary { background:#1F6F86; color:#F2F8FA; border-color:#1F6F86; margin-top:4px; }
+.sample-name { font-size:11px; color:#5E7A86; }
+.sample-name .mono { color:#3A5A66; }
+.readout { position:absolute; top:110px; right:32px; width:300px; padding:18px 20px 16px; background:rgba(232,239,241,0.94); color:var(--ink); border:1px solid rgba(19,36,43,0.1); border-radius:4px; box-shadow:0 8px 28px rgba(5,20,30,0.22), 0 1px 2px rgba(5,20,30,0.1); }
+.readout-header { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid rgba(19,36,43,0.12); }
+.readout-distance { font-size:22px; font-weight:500; color:#1A5F73; }
+.readout-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px 16px; }
+.readout-item { display:flex; flex-direction:column; gap:4px; }
+.readout-k { font-size:10px; font-weight:600; letter-spacing:0.1em; text-transform:uppercase; color:#5E7A86; }
+.readout-v { font-size:20px; font-weight:500; color:var(--ink); line-height:1.1; font-variant-numeric:tabular-nums; }
+.readout-v small { font-size:11px; font-weight:500; color:#5E7A86; margin-left:3px; }
+.readout-note { margin-top:14px; padding-top:12px; border-top:1px solid rgba(19,36,43,0.1); font-size:10px; line-height:1.6; color:#6A828C; font-style:italic; }
+.settings-btn { position:absolute; bottom:28px; right:32px; display:inline-flex; align-items:center; gap:10px; padding:12px 20px; font-size:13px; font-weight:500; color:#E8EFF1; background:rgba(19,36,43,0.55); border:1px solid rgba(232,239,241,0.25); border-radius:3px; backdrop-filter:blur(6px); box-shadow:0 4px 16px rgba(0,0,0,0.2); }
+.hint-bar { position:absolute; bottom:30px; left:32px; display:inline-flex; align-items:center; gap:8px; font-size:11px; color:#C5DADF; letter-spacing:0.02em; pointer-events:none; text-shadow:0 1px 6px rgba(0,0,0,0.4); }
+.hint-dot { width:8px; height:8px; border-radius:50%; display:inline-block; flex-shrink:0; }
+.hint-sep { width:1px; height:12px; background:rgba(213,233,238,0.35); margin:0 6px; }
+.hint-muted { color:#9BB8C2; }
+.icon { width:16px; height:16px; display:inline-block; vertical-align:-3px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <svg class="scene" viewBox="0 0 1440 810" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#D7EEF2"/>
+        <stop offset="60%" stop-color="#A9D7E2"/>
+        <stop offset="100%" stop-color="#7FB9C8"/>
+      </linearGradient>
+      <linearGradient id="waterGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#2F8A9E"/>
+        <stop offset="25%" stop-color="#1F6F86"/>
+        <stop offset="65%" stop-color="#145266"/>
+        <stop offset="100%" stop-color="#0B2A3A"/>
+      </linearGradient>
+      <linearGradient id="seabedGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#7A6A50"/>
+        <stop offset="100%" stop-color="#4A3D2E"/>
+      </linearGradient>
+      <linearGradient id="rayGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#E9F8FB" stop-opacity="0.55"/>
+        <stop offset="100%" stop-color="#E9F8FB" stop-opacity="0"/>
+      </linearGradient>
+      <filter id="softGlow"><feGaussianBlur stdDeviation="3" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <filter id="beamGlow"><feGaussianBlur stdDeviation="6" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <pattern id="seabedTex" x="0" y="0" width="120" height="40" patternUnits="userSpaceOnUse">
+        <path d="M0 40 Q20 28 40 34 T80 30 T120 36 V40 Z" fill="#5C4D3A" opacity="0.35"/>
+      </pattern>
+      <linearGradient id="rovTx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#F2A900"/><stop offset="100%" stop-color="#F2A900" stop-opacity="0.72"/></linearGradient>
+      <linearGradient id="rovRx" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#E4572E"/><stop offset="100%" stop-color="#E4572E" stop-opacity="0.72"/></linearGradient>
+      <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#D9F3F7" stop-opacity="0.95"/><stop offset="100%" stop-color="#7FB9C8" stop-opacity="0.75"/></linearGradient>
+      <g id="rovShape">
+        <ellipse cx="0" cy="52" rx="78" ry="8" fill="#08202C" opacity="0.25"/>
+        <g>
+          <rect x="-108" y="-10" width="26" height="20" rx="6" fill="#8C7A5A" opacity="0.9"/>
+          <line x1="-118" y1="-18" x2="-118" y2="18" stroke="#8C7A5A" stroke-width="4" stroke-linecap="round"/>
+          <line x1="-126" y1="-10" x2="-110" y2="10" stroke="#8C7A5A" stroke-width="2.5" stroke-linecap="round" opacity="0.8"/>
+          <line x1="-110" y1="-10" x2="-126" y2="10" stroke="#8C7A5A" stroke-width="2.5" stroke-linecap="round" opacity="0.8"/>
+          <ellipse cx="-118" cy="0" rx="5" ry="16" fill="none" stroke="#A99678" stroke-width="2" opacity="0.9"/>
+        </g>
+        <path d="M -70 38 C -95 38 -112 20 -112 0 C -112 -20 -95 -38 -70 -38 L 70 -38 C 100 -38 120 -18 120 0 C 120 18 100 38 70 38 Z" fill="var(--rov-fill)"/>
+        <path d="M -70 -30 L 68 -30 C 90 -30 106 -16 110 -4 C 96 -14 80 -20 62 -20 L -70 -20 C -86 -20 -96 -10 -100 0 C -98 -16 -86 -30 -70 -30 Z" fill="#FFFFFF" opacity="0.18"/>
+        <path d="M -95 10 C -88 24 -74 32 -60 32 L 70 32 C 92 32 106 20 112 6 C 104 22 88 36 68 36 L -68 36 C -84 36 -96 26 -100 14 Z" fill="#08202C" opacity="0.12"/>
+        <path d="M -10 -38 L 10 -38 L 22 -72 C 24 -80 20 -86 12 -86 L -8 -86 C -18 -86 -22 -78 -20 -68 Z" fill="var(--rov-fill)"/>
+        <path d="M -6 -84 L 10 -84 C 14 -84 16 -80 15 -74 L 8 -44 L -4 -44 Z" fill="#FFFFFF" opacity="0.12"/>
+        <rect x="6" y="-118" width="8" height="36" rx="2" fill="#8C7A5A"/>
+        <rect x="6" y="-122" width="28" height="8" rx="2" fill="#8C7A5A"/>
+        <rect x="30" y="-124" width="5" height="12" rx="1.5" fill="#A99678"/>
+        <rect x="-28" y="-46" width="60" height="6" rx="2" fill="#8C7A5A" opacity="0.85"/>
+        <g>
+          <circle cx="-40" cy="2" r="15" fill="#1A4A5A" opacity="0.35"/><circle cx="-40" cy="2" r="13" fill="url(#glass)"/><circle cx="-40" cy="2" r="13" fill="none" stroke="#EAF6F8" stroke-width="2.5" opacity="0.9"/><circle cx="-44" cy="-2" r="4" fill="#FFFFFF" opacity="0.55"/>
+          <circle cx="0" cy="2" r="15" fill="#1A4A5A" opacity="0.35"/><circle cx="0" cy="2" r="13" fill="url(#glass)"/><circle cx="0" cy="2" r="13" fill="none" stroke="#EAF6F8" stroke-width="2.5" opacity="0.9"/><circle cx="-4" cy="-2" r="4" fill="#FFFFFF" opacity="0.55"/>
+          <circle cx="40" cy="2" r="15" fill="#1A4A5A" opacity="0.35"/><circle cx="40" cy="2" r="13" fill="url(#glass)"/><circle cx="40" cy="2" r="13" fill="none" stroke="#EAF6F8" stroke-width="2.5" opacity="0.9"/><circle cx="36" cy="-2" r="4" fill="#FFFFFF" opacity="0.55"/>
+        </g>
+        <g transform="translate(108 6)">
+          <path d="M 0 -8 L 18 -14 L 18 14 L 0 8 Z" fill="#F6E7A8" opacity="0.25"/>
+          <rect x="-4" y="-7" width="10" height="14" rx="3" fill="#D8CFA8"/>
+          <circle cx="6" cy="0" r="4" fill="#FFF6C9"/>
+        </g>
+        <path d="M -20 38 L -5 54 L 25 54 L 35 38 Z" fill="var(--rov-fill-solid)" opacity="0.55"/>
+        <path d="M -20 -38 L -5 -52 L 25 -52 L 35 -38 Z" fill="var(--rov-fill-solid)" opacity="0.45"/>
+      </g>
+    </defs>
+
+    <!-- SKY -->
+    <rect x="0" y="0" width="1440" height="140" fill="url(#skyGrad)"/>
+    <path d="M0 120 L80 90 L160 110 L260 70 L360 105 L480 75 L600 110 L720 80 L860 110 L980 78 L1100 108 L1220 85 L1340 110 L1440 95 L1440 140 L0 140 Z" fill="#A7C8CF" opacity="0.55"/>
+    <path d="M0 140 L1440 140" stroke="#D7EFF3" stroke-width="2" opacity="0.8"/>
+
+    <!-- WATER -->
+    <rect x="0" y="140" width="1440" height="670" fill="url(#waterGrad)"/>
+
+    <!-- light rays -->
+    <g class="rays" style="pointer-events:none">
+      <polygon points="320,140 420,140 620,720 260,720" fill="url(#rayGrad)"/>
+      <polygon points="620,140 700,140 860,720 560,720" fill="url(#rayGrad)" opacity="0.7"/>
+      <polygon points="980,140 1080,140 1260,720 900,720" fill="url(#rayGrad)" opacity="0.6"/>
+    </g>
+
+    <!-- caustics -->
+    <g class="caustics" opacity="0.18" style="pointer-events:none">
+      <ellipse cx="120" cy="190" rx="70" ry="10" fill="#D9F3F7"/><ellipse cx="230" cy="208" rx="70" ry="10" fill="#D9F3F7"/>
+      <ellipse cx="340" cy="226" rx="70" ry="10" fill="#D9F3F7"/><ellipse cx="450" cy="190" rx="70" ry="10" fill="#D9F3F7"/>
+      <ellipse cx="560" cy="208" rx="70" ry="10" fill="#D9F3F7"/><ellipse cx="670" cy="226" rx="70" ry="10" fill="#D9F3F7"/>
+      <ellipse cx="780" cy="190" rx="70" ry="10" fill="#D9F3F7"/><ellipse cx="890" cy="208" rx="70" ry="10" fill="#D9F3F7"/>
+      <ellipse cx="1000" cy="226" rx="70" ry="10" fill="#D9F3F7"/><ellipse cx="1110" cy="190" rx="70" ry="10" fill="#D9F3F7"/>
+      <ellipse cx="1220" cy="208" rx="70" ry="10" fill="#D9F3F7"/><ellipse cx="1330" cy="226" rx="70" ry="10" fill="#D9F3F7"/>
+    </g>
+
+    <!-- waves -->
+    <g class="waves-group">
+      <path class="wave wave-back" d="M-100 155 C 50 135, 150 175, 300 155 S 550 135, 700 155 S 950 175, 1100 155 S 1350 135, 1500 155 V 140 H -100 Z" fill="#9FD3DD" opacity="0.55"/>
+      <path class="wave wave-mid" d="M-100 148 C 80 168, 180 128, 330 148 S 580 168, 730 148 S 980 128, 1130 148 S 1380 168, 1540 148 V 140 H -100 Z" fill="#CBEAEF" opacity="0.5"/>
+      <path class="wave wave-front" d="M-100 142 C 60 152, 160 132, 310 142 S 560 152, 710 142 S 960 132, 1110 142 S 1360 152, 1520 142 V 138 H -100 Z" fill="#E6F6F8" opacity="0.7"/>
+    </g>
+
+    <!-- particles -->
+    <g class="particles" style="pointer-events:none">
+      <circle class="particle" cx="120" cy="260" r="2.2" fill="#D2EDF2" opacity="0.25" style="animation-duration:14s;animation-delay:0s"/>
+      <circle class="particle" cx="280" cy="340" r="1.8" fill="#D2EDF2" opacity="0.35" style="animation-duration:18s;animation-delay:0.7s"/>
+      <circle class="particle" cx="420" cy="520" r="2.5" fill="#D2EDF2" opacity="0.45" style="animation-duration:16s;animation-delay:1.4s"/>
+      <circle class="particle" cx="560" cy="260" r="1.5" fill="#D2EDF2" opacity="0.25" style="animation-duration:20s;animation-delay:2.1s"/>
+      <circle class="particle" cx="700" cy="600" r="2.0" fill="#D2EDF2" opacity="0.35" style="animation-duration:15s;animation-delay:2.8s"/>
+      <circle class="particle" cx="860" cy="320" r="1.6" fill="#D2EDF2" opacity="0.45" style="animation-duration:22s;animation-delay:3.5s"/>
+      <circle class="particle" cx="980" cy="560" r="2.3" fill="#D2EDF2" opacity="0.25" style="animation-duration:17s;animation-delay:4.2s"/>
+      <circle class="particle" cx="1120" cy="280" r="1.7" fill="#D2EDF2" opacity="0.35" style="animation-duration:19s;animation-delay:4.9s"/>
+      <circle class="particle" cx="1260" cy="480" r="2.1" fill="#D2EDF2" opacity="0.45" style="animation-duration:16s;animation-delay:5.6s"/>
+      <circle class="particle" cx="1340" cy="360" r="1.4" fill="#D2EDF2" opacity="0.25" style="animation-duration:21s;animation-delay:6.3s"/>
+      <circle class="particle" cx="200" cy="620" r="1.9" fill="#D2EDF2" opacity="0.35" style="animation-duration:18s;animation-delay:7s"/>
+      <circle class="particle" cx="640" cy="430" r="1.3" fill="#D2EDF2" opacity="0.45" style="animation-duration:23s;animation-delay:7.7s"/>
+      <circle class="particle" cx="1180" cy="620" r="2.0" fill="#D2EDF2" opacity="0.25" style="animation-duration:15s;animation-delay:8.4s"/>
+      <circle class="particle" cx="500" cy="700" r="1.6" fill="#D2EDF2" opacity="0.35" style="animation-duration:20s;animation-delay:9.1s"/>
+      <circle class="particle" cx="900" cy="700" r="1.8" fill="#D2EDF2" opacity="0.45" style="animation-duration:17s;animation-delay:9.8s"/>
+    </g>
+
+    <!-- seabed -->
+    <g>
+      <path d="M0 700 C 120 680, 220 730, 360 700 S 600 660, 760 700 S 980 740, 1140 695 S 1320 670, 1440 700 V 810 H 0 Z" fill="url(#seabedGrad)"/>
+      <path d="M0 700 C 120 680, 220 730, 360 700 S 600 660, 760 700 S 980 740, 1140 695 S 1320 670, 1440 700 V 810 H 0 Z" fill="url(#seabedTex)"/>
+      <path d="M80 760 C 90 720, 100 720, 110 760" fill="none" stroke="#3E6A4A" stroke-width="4" stroke-linecap="round" opacity="0.7"/>
+      <path d="M100 762 C 115 715, 125 715, 130 762" fill="none" stroke="#4A7A56" stroke-width="3.5" stroke-linecap="round" opacity="0.6"/>
+      <path d="M1280 755 C 1295 710, 1310 710, 1325 755" fill="none" stroke="#3E6A4A" stroke-width="4" stroke-linecap="round" opacity="0.6"/>
+      <ellipse cx="360" cy="760" rx="40" ry="14" fill="#5A4A38" opacity="0.6"/>
+      <ellipse cx="1050" cy="770" rx="55" ry="16" fill="#5A4A38" opacity="0.55"/>
+      <ellipse cx="700" cy="780" rx="30" ry="10" fill="#6A5A46" opacity="0.5"/>
+    </g>
+
+    <!-- distance guide -->
+    <g opacity="0.55">
+      <line x1="260" y1="565" x2="1180" y2="565" stroke="#D2EDF2" stroke-width="1" stroke-dasharray="6 6"/>
+      <line x1="260" y1="555" x2="260" y2="575" stroke="#D2EDF2" stroke-width="1"/>
+      <line x1="1180" y1="555" x2="1180" y2="575" stroke="#D2EDF2" stroke-width="1"/>
+      <text x="720" y="588" text-anchor="middle" font-size="13" font-family="'IBM Plex Mono', monospace" fill="#D2EDF2" letter-spacing="0.06em">92 m</text>
+    </g>
+
+    <!-- ACOUSTIC LINK (default) -->
+    <g class="link" opacity="0.85">
+      <path d="M 355 440 Q 720 290 1085 440" fill="none" stroke="#7DD3E0" stroke-width="2.5" stroke-dasharray="8 10" class="acoustic-wave"/>
+      <path d="M 355 460 Q 600 610 720 620 Q 840 610 1085 460" fill="none" stroke="#7DD3E0" stroke-width="1.2" stroke-dasharray="5 8" opacity="0.45"/>
+      <path d="M 355 430 Q 720 190 1085 430" fill="none" stroke="#A9E6EF" stroke-width="1" stroke-dasharray="4 10" opacity="0.35"/>
+      <path class="ping" d="M 360 415 Q 410 430 360 465" fill="none" stroke="#7DD3E0" stroke-width="1.5" opacity="0.5" style="animation-delay:0s"/>
+      <path class="ping" d="M 360 397 Q 435 430 360 483" fill="none" stroke="#7DD3E0" stroke-width="1.5" opacity="0.38" style="animation-delay:0.4s"/>
+      <path class="ping" d="M 360 379 Q 460 430 360 501" fill="none" stroke="#7DD3E0" stroke-width="1.5" opacity="0.26" style="animation-delay:0.8s"/>
+    </g>
+
+    <!-- TX ROV -->
+    <g class="rov-bob">
+      <g transform="translate(260 470)" style="--rov-fill:url(#rovTx); --rov-fill-solid:#F2A900;">
+        <use href="#rovShape"/>
+        <g transform="scale(1 1)">
+          <rect x="-22" y="58" width="44" height="22" rx="11" fill="#13242B" opacity="0.55"/>
+          <text x="0" y="73" text-anchor="middle" font-size="12" font-family="'IBM Plex Mono', monospace" font-weight="600" fill="#E8EFF1" letter-spacing="0.08em">Tx</text>
+        </g>
+      </g>
+    </g>
+    <!-- RX ROV -->
+    <g class="rov-bob rov-bob-b">
+      <g transform="translate(1180 470) scale(-1 1)" style="--rov-fill:url(#rovRx); --rov-fill-solid:#E4572E;">
+        <use href="#rovShape"/>
+        <g transform="scale(-1 1)">
+          <rect x="-22" y="58" width="44" height="22" rx="11" fill="#13242B" opacity="0.55"/>
+          <text x="0" y="73" text-anchor="middle" font-size="12" font-family="'IBM Plex Mono', monospace" font-weight="600" fill="#E8EFF1" letter-spacing="0.08em">Rx</text>
+        </g>
+      </g>
+    </g>
+
+    <!-- labels -->
+    <text x="260" y="330" text-anchor="middle" font-size="11" font-family="'IBM Plex Sans', sans-serif" fill="#E8EFF1" opacity="0.35" letter-spacing="0.12em">TRANSMITTER</text>
+    <text x="1180" y="330" text-anchor="middle" font-size="11" font-family="'IBM Plex Sans', sans-serif" fill="#E8EFF1" opacity="0.35" letter-spacing="0.12em">RECEIVER</text>
+    <text x="720" y="250" text-anchor="middle" font-size="11" font-family="'IBM Plex Sans', sans-serif" fill="#D2EDF2" opacity="0.30" letter-spacing="0.25em">UNDERWATER CHANNEL</text>
+  </svg>
+
+  <div class="hud">
+    <header class="masthead">
+      <div class="masthead-left">
+        <p class="eyebrow">Underwater wireless communication</p>
+        <h1>Link visualizer</h1>
+      </div>
+      <div class="masthead-right">
+        <span class="status-pill"><span class="status-dot"></span>Ready</span>
+      </div>
+    </header>
+
+    <div class="controls-left">
+      <div class="panel-block">
+        <p class="panel-label">Channel</p>
+        <div class="channel-switch">
+          <button class="channel-btn active">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/></svg>
+            <span>Acoustic</span>
+          </button>
+          <button class="channel-btn">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>
+            <span>RF</span>
+          </button>
+          <button class="channel-btn">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+            <span>Laser</span>
+          </button>
+        </div>
+        <p class="channel-note">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="#7DD3E0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:1px"><path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/></svg>
+          <span>Pressure waves · long reach</span>
+        </p>
+      </div>
+
+      <div class="panel-block">
+        <p class="panel-label">Signal</p>
+        <div class="signal-actions">
+          <button class="action-btn">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+            <span>Record mic</span>
+          </button>
+          <button class="action-btn">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+            <span>Pick sample</span>
+          </button>
+          <button class="action-btn primary">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+            <span>Send</span>
+          </button>
+        </div>
+        <p class="sample-name">Sample: <span class="mono">whale-call.wav</span></p>
+      </div>
+    </div>
+
+    <div class="readout">
+      <div class="readout-header">
+        <span class="panel-label">Link readout</span>
+        <span class="readout-distance mono">92 m</span>
+      </div>
+      <div class="readout-grid">
+        <div class="readout-item">
+          <span class="readout-k">Received power</span>
+          <span class="readout-v mono">48.8 <small>dBm</small></span>
+        </div>
+        <div class="readout-item">
+          <span class="readout-k">SNR</span>
+          <span class="readout-v mono">18.4 <small>dB</small></span>
+        </div>
+        <div class="readout-item">
+          <span class="readout-k">BER</span>
+          <span class="readout-v mono">1.3e-2</span>
+        </div>
+        <div class="readout-item">
+          <span class="readout-k">Delay</span>
+          <span class="readout-v mono">61.33 <small>ms</small></span>
+        </div>
+      </div>
+      <p class="readout-note">Values are placeholders for Step 1. Drag an ROV to change distance.</p>
+    </div>
+
+    <button class="settings-btn">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
+      <span>Settings</span>
+    </button>
+
+    <div class="hint-bar">
+      <span class="hint-dot" style="background:#F2A900"></span> drag Tx
+      <span class="hint-sep"></span>
+      <span class="hint-dot" style="background:#E4572E"></span> drag Rx
+      <span class="hint-sep"></span>
+      <span class="hint-muted">click a vehicle or the water to inspect (Step 2)</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>
