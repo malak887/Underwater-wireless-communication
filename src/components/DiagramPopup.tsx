@@ -334,18 +334,120 @@ function Eq({ tex }: { tex: string }) {
   return <div className="equation katex-eq" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
+function audioBufferToWav(samples: Float32Array, sampleRate: number): Blob {
+  // 16-bit PCM WAV
+  const numChannels = 1
+  const bitsPerSample = 16
+  const blockAlign = (numChannels * bitsPerSample) / 8
+  const byteRate = sampleRate * blockAlign
+  const dataSize = samples.length * blockAlign
+  const buffer = new ArrayBuffer(44 + dataSize)
+  const view = new DataView(buffer)
+  const writeString = (offset: number, str: string) => { for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i)) }
+  writeString(0, 'RIFF')
+  view.setUint32(4, 36 + dataSize, true)
+  writeString(8, 'WAVE')
+  writeString(12, 'fmt ')
+  view.setUint32(16, 16, true) // PCM chunk size
+  view.setUint16(20, 1, true) // PCM format
+  view.setUint16(22, numChannels, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, byteRate, true)
+  view.setUint16(32, blockAlign, true)
+  view.setUint16(34, bitsPerSample, true)
+  writeString(36, 'data')
+  view.setUint32(40, dataSize, true)
+  let offset = 44
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]))
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true)
+    offset += 2
+  }
+  return new Blob([buffer], { type: 'audio/wav' })
+}
+
 function playBuffer(samples: Float32Array, sampleRate: number, onEnd: () => void) {
+  if (!samples || samples.length === 0) { onEnd(); return null }
   const AudioCtx = window.AudioContext || (window as any).webkitAudioContext
-  if (!AudioCtx) { onEnd(); return null }
-  const ctx = new AudioCtx()
-  const buf = ctx.createBuffer(1, samples.length, sampleRate)
-  buf.copyToChannel(samples as any, 0)
-  const src = ctx.createBufferSource()
-  src.buffer = buf
-  src.connect(ctx.destination)
-  src.onended = () => { ctx.close().catch(() => {}); onEnd() }
-  src.start()
-  return { stop: () => { try { src.stop() } catch {} ctx.close().catch(() => {}) } }
+
+  // Prefer Web Audio for precise playback; fall back to <audio> element.
+  if (AudioCtx) {
+    try {
+      const ctx = new AudioCtx()
+      const buf = ctx.createBuffer(1, samples.length, sampleRate)
+      const data = new Float32Array(samples.length)
+      data.set(samples as any)
+      buf.copyToChannel(data as any, 0)
+      const src = ctx.createBufferSource()
+      src.buffer = buf
+      const gain = ctx.createGain()
+      gain.gain.value = 0.95
+      src.connect(gain)
+      gain.connect(ctx.destination)
+
+      let ended = false
+      let stopped = false
+      const finish = () => {
+        if (ended) return
+        ended = true
+        try { ctx.close() } catch {}
+        onEnd()
+      }
+      src.onended = finish
+      const startPlayback = () => {
+        if (stopped) { try { ctx.close() } catch {}; return }
+        try {
+          src.start(0)
+        } catch (e) {
+          console.error('Audio playback failed', e)
+          finish()
+        }
+      }
+      const p = ctx.state === 'suspended' ? ctx.resume() : Promise.resolve()
+      p.then(startPlayback).catch((e) => { console.error('Audio resume failed', e); finish() })
+
+      return {
+        stop: () => {
+          if (ended || stopped) return
+          stopped = true
+          ended = true
+          try { src.onended = null; src.stop() } catch {}
+          try { ctx.close() } catch {}
+        },
+      }
+    } catch (e) {
+      console.error('Web Audio unavailable, falling back to WAV', e)
+      // fall through to WAV fallback
+    }
+  }
+
+  try {
+    const wav = audioBufferToWav(samples, sampleRate)
+    const url = URL.createObjectURL(wav)
+    const audio = new Audio(url)
+    let ended = false
+    const finish = () => {
+      if (ended) return
+      ended = true
+      URL.revokeObjectURL(url)
+      onEnd()
+    }
+    audio.onended = finish
+    audio.onerror = () => { console.error('WAV audio playback failed'); finish() }
+    void audio.play().catch((e) => { console.error('WAV audio play() failed', e); finish() })
+    return {
+      stop: () => {
+        if (ended) return
+        ended = true
+        try { audio.pause(); audio.currentTime = 0 } catch {}
+        URL.revokeObjectURL(url)
+      },
+    }
+  } catch (e) {
+    console.error('Audio fallback failed', e)
+    onEnd()
+    return null
+  }
 }
 
 export default function DiagramPopup({ kind, channel, link, onClose }: { kind: PopupKind; channel: Channel; link: LinkResult; onClose: () => void }) {
@@ -353,6 +455,7 @@ export default function DiagramPopup({ kind, channel, link, onClose }: { kind: P
   const [selected, setSelected] = useState(0)
   const [tab, setTab] = useState<Tab>('time')
   const [playing, setPlaying] = useState<'original' | 'received' | 'recovered' | null>(null)
+  const [audioError, setAudioError] = useState<string | null>(null)
   const stopRef = useRef<{ stop: () => void } | null>(null)
 
   useEffect(() => { setSelected(0) }, [kind, channel])
@@ -380,10 +483,21 @@ export default function DiagramPopup({ kind, channel, link, onClose }: { kind: P
   const togglePlay = (which: 'original' | 'received' | 'recovered') => {
     if (playing === which) { stopRef.current?.stop(); stopRef.current = null; setPlaying(null); return }
     stopRef.current?.stop()
+    stopRef.current = null
+    setAudioError(null)
     const samples = which === 'original' ? link.originalAudio : which === 'received' ? link.receivedAudio : link.recoveredAudio
-    const handle = playBuffer(samples, link.audioSampleRate, () => { setPlaying(null); stopRef.current = null })
-    stopRef.current = handle
-    setPlaying(handle ? which : null)
+    const sampleRate = which === 'original' ? (link.originalSampleRate || link.audioSampleRate) : link.audioSampleRate
+    if (!samples || samples.length === 0) { setAudioError('No audio available for this signal.'); return }
+    const handle = playBuffer(samples, sampleRate, () => {
+      setPlaying((cur) => (cur === which ? null : cur))
+      stopRef.current = null
+    })
+    if (handle) {
+      stopRef.current = handle
+      setPlaying(which)
+    } else {
+      setAudioError('Audio playback is not available in this browser.')
+    }
   }
 
   return (
@@ -458,6 +572,7 @@ export default function DiagramPopup({ kind, channel, link, onClose }: { kind: P
                 <button className="listen-btn" type="button" disabled={kind !== 'rx'} onClick={() => togglePlay('recovered')}>{playing === 'recovered' ? <Square size={13} /> : <Play size={13} />} <span>{playing === 'recovered' ? 'Stop' : 'Recovered'}</span></button>
               </div>
               <p className="listen-note">{link.airtimeNote}</p>
+              {audioError && <p className="listen-note" style={{ color: '#A83E1C', fontStyle: 'normal' }}>{audioError}</p>}
             </div>
           </div>
         </div>

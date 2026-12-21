@@ -10,7 +10,20 @@ const CHANNEL_META: Record<Channel, { icon: typeof Waves; color: string; note: s
   Laser: { icon: Sun, color: '#7EC8E3', note: 'Narrow optical beam · line of sight' },
 }
 
-const SAMPLES = ['whale-call.wav', 'ping-sequence.wav', 'voice-note.wav']
+type MessageSource = { name: string; samples: Float32Array; sampleRate: number } | null
+
+function makeDefaultMessage(durationSec = 1.0, sampleRate = 48000): { samples: Float32Array; sampleRate: number } {
+  const n = Math.floor(durationSec * sampleRate)
+  const out = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    const t = i / sampleRate
+    // a simple voiced-like synthetic sample
+    out[i] = 0.55 * Math.sin(2 * Math.PI * 220 * t) + 0.25 * Math.sin(2 * Math.PI * 440 * t) + 0.15 * Math.sin(2 * Math.PI * 660 * t) * Math.sin(2 * Math.PI * 3 * t)
+  }
+  return { samples: out, sampleRate }
+}
+
+const DEFAULT_MESSAGE = makeDefaultMessage()
 
 function clamp(n: number, a: number, b: number) {
   return Math.max(a, Math.min(b, n))
@@ -34,13 +47,18 @@ export default function App() {
   const [water, setWater] = useState<'Clear' | 'Coastal' | 'Turbid'>('Clear')
   const [noise, setNoise] = useState(4) // 0-10
   const [speed, setSpeed] = useState(0.5) // m/s relative
-  const [sampleIdx, setSampleIdx] = useState(0)
+  const [message, setMessage] = useState<MessageSource>(null)
   const [recording, setRecording] = useState(false)
+  const [recordError, setRecordError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [pulseKey, setPulseKey] = useState(0)
   const [popup, setPopup] = useState<PopupKind | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
   const dragStart = useRef<{ id: 'tx' | 'rx'; x: number; y: number; moved: boolean } | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const recordChunksRef = useRef<Blob[]>([])
+  const recordStreamRef = useRef<MediaStream | null>(null)
 
   const minX = 170
   const maxX = 1270
@@ -53,8 +71,19 @@ export default function App() {
   }, [txX, rxX])
 
   const link = useMemo(() => {
-    return computeLink({ channel, distanceM, powerW: power, noise0to10: noise, water, speedMps: speed })
-  }, [channel, distanceM, power, noise, water, speed])
+    const msg = message ?? { name: 'default-tone', samples: DEFAULT_MESSAGE.samples, sampleRate: DEFAULT_MESSAGE.sampleRate }
+    return computeLink({
+      channel,
+      distanceM,
+      powerW: power,
+      noise0to10: noise,
+      water,
+      speedMps: speed,
+      messageSamples: msg.samples,
+      messageSampleRate: msg.sampleRate,
+      messageName: msg.name,
+    })
+  }, [channel, distanceM, power, noise, water, speed, message])
 
   const readout = link.readout
 
@@ -102,13 +131,100 @@ export default function App() {
     window.setTimeout(() => setSending(false), 1600)
   }
 
-  const onRecord = () => {
-    // Placeholder toggle (real mic capture comes in later steps)
-    setRecording((r) => !r)
+  const stopRecording = () => {
+    const mr = mediaRecorderRef.current
+    if (mr && mr.state !== 'inactive') mr.stop()
+    mediaRecorderRef.current = null
+    if (recordStreamRef.current) {
+      recordStreamRef.current.getTracks().forEach((t) => t.stop())
+      recordStreamRef.current = null
+    }
+  }
+
+  const onRecord = async () => {
+    setRecordError(null)
+    if (recording) {
+      stopRecording()
+      setRecording(false)
+      return
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setRecordError('Microphone not available in this browser.')
+      return
+    }
+    if (typeof MediaRecorder === 'undefined') {
+      setRecordError('Recording is not supported in this browser.')
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      recordStreamRef.current = stream
+      const chunks: Blob[] = []
+      recordChunksRef.current = chunks
+      const mr = new MediaRecorder(stream)
+      mediaRecorderRef.current = mr
+      mr.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data) }
+      mr.onstop = async () => {
+        try {
+          const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' })
+          const arrayBuf = await blob.arrayBuffer()
+          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext
+          const ctx = new AudioCtx()
+          const decoded = await ctx.decodeAudioData(arrayBuf.slice(0))
+          const samples = decoded.getChannelData(0).slice(0)
+          const sampleRate = decoded.sampleRate
+          await ctx.close()
+          if (samples.length > 0) {
+            setMessage({ name: `mic-recording-${new Date().toLocaleTimeString()}.wav`, samples, sampleRate })
+          } else {
+            setRecordError('Recording was empty.')
+          }
+        } catch (err) {
+          console.error(err)
+          setRecordError('Could not decode recording.')
+        } finally {
+          setRecording(false)
+          if (recordStreamRef.current) {
+            recordStreamRef.current.getTracks().forEach((t) => t.stop())
+            recordStreamRef.current = null
+          }
+        }
+      }
+      mr.start()
+      setRecording(true)
+    } catch (err) {
+      console.error(err)
+      setRecordError('Microphone permission denied.')
+      setRecording(false)
+    }
   }
 
   const onPickSample = () => {
-    setSampleIdx((i) => (i + 1) % SAMPLES.length)
+    fileInputRef.current?.click()
+  }
+
+  const onSampleFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setRecordError(null)
+    try {
+      const arrayBuf = await file.arrayBuffer()
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext
+      const ctx = new AudioCtx()
+      const decoded = await ctx.decodeAudioData(arrayBuf.slice(0))
+      const samples = decoded.getChannelData(0).slice(0)
+      const sampleRate = decoded.sampleRate
+      await ctx.close()
+      if (samples.length === 0) {
+        setRecordError('Selected audio file was empty.')
+        return
+      }
+      setMessage({ name: file.name, samples, sampleRate })
+    } catch (err) {
+      console.error(err)
+      setRecordError('Could not load that audio file.')
+    }
   }
 
   useEffect(() => {
@@ -117,6 +233,14 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [showSettings])
+
+  useEffect(() => {
+    return () => {
+      const mr = mediaRecorderRef.current
+      if (mr && mr.state !== 'inactive') { try { mr.stop() } catch {} }
+      if (recordStreamRef.current) { recordStreamRef.current.getTracks().forEach((t) => t.stop()) }
+    }
+  }, [])
 
   const linkOpacity = clamp(1.1 - distanceM / 140, 0.15, 1)
   const midX = (txX + rxX) / 2
@@ -469,7 +593,9 @@ export default function App() {
                 <span>{sending ? 'Sending…' : 'Send'}</span>
               </button>
             </div>
-            <p className="sample-name">Sample: <span className="mono">{SAMPLES[sampleIdx]}</span></p>
+            <p className="sample-name">Sample: <span className="mono">{(message?.name) || 'default-tone (synthetic)'}</span></p>
+            {recordError && <p className="sample-name" style={{ color: '#A83E1C' }}>{recordError}</p>}
+            <input ref={fileInputRef} type="file" accept="audio/*" onChange={onSampleFile} style={{ display: 'none' }} />
           </div>
         </div>
 
