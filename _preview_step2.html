@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Underwater Wireless Communication - Step 2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root { --deep:#0B2A3A; --water:#1F6F86; --panel:#E8EFF1; --ink:#13242B; --tx:#F2A900; --rx:#E4572E; }
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;font-family:'IBM Plex Sans',system-ui,sans-serif;background:var(--deep);color:var(--ink);-webkit-font-smoothing:antialiased}
+body{min-width:1280px;min-height:720px}
+button{font:inherit;color:inherit;background:none;border:none;padding:0;margin:0;cursor:pointer}
+p,h1,h2,h3,h4,h5,h6{margin:0}
+.mono{font-family:'IBM Plex Mono',ui-monospace,monospace}
+.app{position:relative;width:100%;height:100%;overflow:hidden;background:var(--deep)}
+.scene{position:absolute;inset:0;width:100%;height:100%;display:block}
+.hud{position:absolute;inset:0;padding:28px 32px;pointer-events:none}
+.hud>*{pointer-events:auto}
+.masthead{display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none}
+.masthead>*{pointer-events:auto}
+.eyebrow{font-size:11px;font-weight:600;letter-spacing:0.22em;text-transform:uppercase;color:#B9D8E0;margin-bottom:6px}
+.masthead h1{font-size:32px;font-weight:600;color:#F0F7F9;letter-spacing:-0.01em;line-height:1.1}
+.status-pill{display:inline-flex;align-items:center;gap:10px;padding:10px 16px;background:rgba(232,239,241,0.1);border:1px solid rgba(232,239,241,0.2);color:#E8EFF1;font-size:13px;font-weight:500;border-radius:3px}
+.status-dot{width:8px;height:8px;border-radius:50%;background:#7FA6B3;box-shadow:0 0 0 3px rgba(127,166,179,0.2)}
+.controls-left{position:absolute;top:110px;left:32px;width:300px;display:flex;flex-direction:column;gap:18px;padding:20px;background:rgba(232,239,241,0.94);border:1px solid rgba(19,36,43,0.1);border-radius:4px;box-shadow:0 8px 28px rgba(5,20,30,0.22)}
+.panel-label{font-size:10px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:#4E6A75}
+.panel-block{display:flex;flex-direction:column;gap:10px}
+.channel-switch{display:flex;gap:6px}
+.channel-btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:10px 6px;font-size:12px;font-weight:500;color:#3A5A66;border:1px solid rgba(19,36,43,0.18);border-radius:3px}
+.channel-btn.active{background:#1F6F86;color:#F2F8FA;border-color:#1F6F86}
+.channel-note{font-size:11px;color:#56707A;line-height:1.5}
+.signal-actions{display:flex;flex-direction:column;gap:8px}
+.action-btn{display:inline-flex;align-items:center;gap:10px;padding:10px 12px;font-size:13px;font-weight:500;color:var(--ink);background:rgba(19,36,43,0.04);border:1px solid rgba(19,36,43,0.16);border-radius:3px}
+.action-btn.primary{background:#1F6F86;color:#F2F8FA;border-color:#1F6F86;margin-top:4px}
+.sample-name{font-size:11px;color:#5E7A86}
+.readout{position:absolute;top:110px;right:32px;width:300px;padding:18px 20px 16px;background:rgba(232,239,241,0.94);border:1px solid rgba(19,36,43,0.1);border-radius:4px;box-shadow:0 8px 28px rgba(5,20,30,0.22)}
+.readout-header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid rgba(19,36,43,0.12)}
+.readout-distance{font-size:22px;font-weight:500;color:#1A5F73}
+.readout-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 16px}
+.readout-k{font-size:10px;font-weight:600;letter-spacing:0.1em;text-transform:uppercase;color:#5E7A86}
+.readout-v{font-size:20px;font-weight:500;color:var(--ink);line-height:1.1}
+.readout-v small{font-size:11px;color:#5E7A86;margin-left:3px}
+.readout-note{margin-top:14px;padding-top:12px;border-top:1px solid rgba(19,36,43,0.1);font-size:10px;color:#6A828C;font-style:italic}
+.settings-btn{position:absolute;bottom:28px;right:32px;display:inline-flex;align-items:center;gap:10px;padding:12px 20px;font-size:13px;font-weight:500;color:#E8EFF1;background:rgba(19,36,43,0.55);border:1px solid rgba(232,239,241,0.25);border-radius:3px}
+.hint-bar{position:absolute;bottom:30px;left:32px;display:inline-flex;align-items:center;gap:8px;font-size:11px;color:#C5DADF;pointer-events:none}
+.hint-dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.hint-sep{width:1px;height:12px;background:rgba(213,233,238,0.35);margin:0 6px}
+.hint-muted{color:#9BB8C2}
+/* Modal */
+.modal-overlay{position:absolute;inset:0;z-index:50;background:rgba(11,42,58,0.45);display:flex;align-items:center;justify-content:center;padding:28px}
+.modal-panel{width:min(1360px,calc(100vw - 56px));max-height:calc(100vh - 56px);overflow:auto;background:#F3F7F8;color:var(--ink);border:1px solid rgba(19,36,43,0.14);border-radius:4px;box-shadow:0 20px 60px rgba(0,0,0,0.32);padding:24px 28px}
+.modal-head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;padding-bottom:18px;border-bottom:1px solid rgba(19,36,43,0.12);margin-bottom:20px}
+.modal-title{font-size:28px;font-weight:600;color:var(--ink);margin:4px 0 6px}
+.modal-sub{font-size:13px;color:#5E7A86}
+.modal-head-right{display:flex;align-items:center;gap:14px}
+.modal-channel-tag{font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:500;color:#1A5F73;background:rgba(31,111,134,0.08);border:1px solid rgba(31,111,134,0.2);padding:8px 12px;border-radius:3px}
+.close-btn{width:40px;height:40px;border:1px solid rgba(19,36,43,0.16);background:#F7FAFB;display:inline-flex;align-items:center;justify-content:center;font-size:20px;color:#56707A}
+.diagram-strip{display:flex;align-items:stretch;gap:0;overflow-x:auto;padding:6px 2px 18px;margin-bottom:18px;border-bottom:1px solid rgba(19,36,43,0.1)}
+.diagram-node-wrap{display:flex;align-items:center;flex:1 1 0;min-width:120px}
+.diagram-node{flex:1;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;min-height:68px;padding:12px 14px;background:#FBFDFD;border:1px solid rgba(19,36,43,0.2);border-radius:3px;text-align:left}
+.diagram-node.selected{background:#FFFFFF;border-color:#F2A900;box-shadow:0 0 0 1px #F2A900}
+.diagram-node-label{font-size:14px;font-weight:600;color:var(--ink);line-height:1.2}
+.diagram-node-sub{font-size:10px;font-weight:500;letter-spacing:0.06em;text-transform:uppercase;color:#6A828C}
+.diagram-arrow{width:28px;min-width:28px;display:flex;align-items:center;justify-content:center}
+.diagram-arrow span{display:block;width:18px;height:2px;background:#8FA7B1;position:relative}
+.diagram-arrow span::after{content:'';position:absolute;right:-1px;top:-4px;width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:7px solid #8FA7B1}
+.detail-layout{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px;align-items:start}
+.plot-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:12px}
+.plot-block-name{font-size:20px;font-weight:600;color:var(--ink);margin-top:4px}
+.plot-block-sub{font-weight:500;color:#5E7A86;font-size:16px}
+.tabs{display:flex;gap:6px}
+.tab{padding:9px 14px;font-size:12px;font-weight:500;color:#56707A;background:transparent;border:1px solid rgba(19,36,43,0.18);border-radius:3px}
+.tab.active{background:#1F6F86;color:#F4F9FA;border-color:#1F6F86}
+.plot-frame{background:#F7FAFB;border:1px solid rgba(19,36,43,0.16);border-radius:3px;padding:10px;min-height:340px}
+.plot-svg{width:100%;height:auto;display:block}
+.plot-nav{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:14px}
+.nav-btn{display:inline-flex;align-items:center;gap:8px;padding:10px 14px;font-size:13px;font-weight:500;color:var(--ink);background:transparent;border:1px solid rgba(19,36,43,0.2);border-radius:3px;min-width:110px;justify-content:center}
+.nav-btn:disabled{opacity:0.45}
+.nav-pos{font-size:13px;color:#5E7A86}
+.explain-area{display:flex;flex-direction:column;gap:20px;min-width:0}
+.explain-block{padding-bottom:18px;border-bottom:1px solid rgba(19,36,43,0.1)}
+.explain-block:last-child{border-bottom:none;padding-bottom:0}
+.explain-text{font-size:15px;line-height:1.75;color:#243A42;margin-top:10px;max-width:62ch}
+.explain-text.why{color:#3E5A64}
+.equation-box{margin-top:10px;padding:14px 16px;background:#FBFDFD;border:1px solid rgba(19,36,43,0.14);border-left:4px solid #1F6F86;border-radius:2px}
+.equation-box.substituted{border-left-color:#A07A2A;background:#FFFDF7}
+.equation{font-size:15px;line-height:1.7;color:#13242B;white-space:pre-wrap}
+.listen-row{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.listen-btn{display:inline-flex;align-items:center;gap:8px;padding:10px 14px;font-size:12px;font-weight:500;color:#2F5562;background:#F7FAFB;border:1px solid rgba(19,36,43,0.18);border-radius:3px}
+.listen-btn:disabled{opacity:0.45}
+.listen-note{margin-top:10px;font-size:11px;color:#6A828C;line-height:1.6;font-style:italic}
+</style>
+</head>
+<body>
+<div class="app">
+  <svg class="scene" viewBox="0 0 1440 810" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#D7EEF2"/><stop offset="60%" stop-color="#A9D7E2"/><stop offset="100%" stop-color="#7FB9C8"/></linearGradient>
+      <linearGradient id="waterGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2F8A9E"/><stop offset="25%" stop-color="#1F6F86"/><stop offset="65%" stop-color="#145266"/><stop offset="100%" stop-color="#0B2A3A"/></linearGradient>
+      <linearGradient id="seabedGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#7A6A50"/><stop offset="100%" stop-color="#4A3D2E"/></linearGradient>
+      <linearGradient id="rayGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#E9F8FB" stop-opacity="0.55"/><stop offset="100%" stop-color="#E9F8FB" stop-opacity="0"/></linearGradient>
+    </defs>
+    <rect x="0" y="0" width="1440" height="140" fill="url(#skyGrad)"/>
+    <path d="M0 120 L80 90 L160 110 L260 70 L360 105 L480 75 L600 110 L720 80 L860 110 L980 78 L1100 108 L1220 85 L1340 110 L1440 95 L1440 140 L0 140 Z" fill="#A7C8CF" opacity="0.55"/>
+    <rect x="0" y="140" width="1440" height="670" fill="url(#waterGrad)"/>
+    <g opacity="0.55"><polygon points="320,140 420,140 620,720 260,720" fill="url(#rayGrad)"/><polygon points="620,140 700,140 860,720 560,720" fill="url(#rayGrad)" opacity="0.7"/><polygon points="980,140 1080,140 1260,720 900,720" fill="url(#rayGrad)" opacity="0.6"/></g>
+    <path d="M0 700 C 120 680, 220 730, 360 700 S 600 660, 760 700 S 980 740, 1140 695 S 1320 670, 1440 700 V 810 H 0 Z" fill="url(#seabedGrad)"/>
+  </svg>
+  <div class="hud">
+    <header class="masthead">
+      <div><p class="eyebrow">Underwater wireless communication</p><h1>Link visualizer</h1></div>
+      <div><span class="status-pill"><span class="status-dot"></span>Ready</span></div>
+    </header>
+    <div class="controls-left">
+      <div class="panel-block"><p class="panel-label">Channel</p><div class="channel-switch"><button class="channel-btn active">Acoustic</button><button class="channel-btn">RF</button><button class="channel-btn">Laser</button></div><p class="channel-note">Pressure waves · long reach</p></div>
+      <div class="panel-block"><p class="panel-label">Signal</p><div class="signal-actions"><button class="action-btn">Record mic</button><button class="action-btn">Pick sample</button><button class="action-btn primary">Send</button></div><p class="sample-name">Sample: <span class="mono">whale-call.wav</span></p></div>
+    </div>
+    <div class="readout">
+      <div class="readout-header"><span class="panel-label">Link readout</span><span class="readout-distance mono">92 m</span></div>
+      <div class="readout-grid"><div><span class="readout-k">Received power</span><div class="readout-v mono">48.8 <small>dBm</small></div></div><div><span class="readout-k">SNR</span><div class="readout-v mono">18.4 <small>dB</small></div></div><div><span class="readout-k">BER</span><div class="readout-v mono">1.3e-2</div></div><div><span class="readout-k">Delay</span><div class="readout-v mono">61.33 <small>ms</small></div></div></div>
+      <p class="readout-note">Values are placeholders for Step 1. Drag an ROV to change distance.</p>
+    </div>
+    <button class="settings-btn">Settings</button>
+    <div class="hint-bar"><span class="hint-dot" style="background:#F2A900"></span> drag or click Tx <span class="hint-sep"></span> <span class="hint-dot" style="background:#E4572E"></span> drag or click Rx <span class="hint-sep"></span> <span class="hint-muted">click the water to inspect the channel</span></div>
+  </div>
+
+  <div class="modal-overlay">
+    <div class="modal-panel">
+      <div class="modal-head">
+        <div>
+          <p class="panel-label" style="color:#F2A900">Tx ROV</p>
+          <h2 class="modal-title">Transmitter</h2>
+          <p class="modal-sub">Tx ROV signal chain — click a block to inspect it</p>
+        </div>
+        <div class="modal-head-right">
+          <span class="modal-channel-tag">Acoustic</span>
+          <button class="close-btn" aria-label="Close">×</button>
+        </div>
+      </div>
+      <div class="diagram-strip">
+        <div class="diagram-node-wrap"><button class="diagram-node"><span class="diagram-node-label">Message</span><span class="diagram-node-sub">audio / data</span></button><div class="diagram-arrow"><span></span></div></div>
+        <div class="diagram-node-wrap"><button class="diagram-node"><span class="diagram-node-label">Sample &amp; quantize</span><span class="diagram-node-sub">ADC</span></button><div class="diagram-arrow"><span></span></div></div>
+        <div class="diagram-node-wrap"><button class="diagram-node"><span class="diagram-node-label">Bits</span><span class="diagram-node-sub">bitstream</span></button><div class="diagram-arrow"><span></span></div></div>
+        <div class="diagram-node-wrap"><button class="diagram-node selected"><span class="diagram-node-label">Modulator</span><span class="diagram-node-sub">BFSK</span></button><div class="diagram-arrow"><span></span></div></div>
+        <div class="diagram-node-wrap"><button class="diagram-node"><span class="diagram-node-label">Transducer</span><span class="diagram-node-sub">projector</span></button></div>
+      </div>
+      <div class="detail-layout">
+        <div class="plot-area">
+          <div class="plot-top">
+            <div><p class="panel-label">Signal after block</p><p class="plot-block-name">Modulator<span class="plot-block-sub"> — BFSK</span></p></div>
+            <div class="tabs"><button class="tab active">Time</button><button class="tab">Spectrum</button></div>
+          </div>
+          <div class="plot-frame">
+            <svg viewBox="0 0 760 320" class="plot-svg" xmlns="http://www.w3.org/2000/svg">
+              <rect x="0" y="0" width="760" height="320" fill="#F7FAFB"/>
+              <g stroke="#D5E3E7" stroke-width="1"><line x1="54" y1="20" x2="740" y2="20"/><line x1="54" y1="84" x2="740" y2="84"/><line x1="54" y1="148" x2="740" y2="148"/><line x1="54" y1="212" x2="740" y2="212"/><line x1="54" y1="276" x2="740" y2="276"/></g>
+              <g stroke="#E3ECEF" stroke-width="1"><line x1="54" y1="20" x2="54" y2="276"/><line x1="168.3" y1="20" x2="168.3" y2="276"/><line x1="282.7" y1="20" x2="282.7" y2="276"/><line x1="397" y1="20" x2="397" y2="276"/><line x1="511.3" y1="20" x2="511.3" y2="276"/><line x1="625.7" y1="20" x2="625.7" y2="276"/><line x1="740" y1="20" x2="740" y2="276"/></g>
+              <line x1="54" y1="20" x2="54" y2="276" stroke="#6A828C"/><line x1="54" y1="276" x2="740" y2="276" stroke="#6A828C"/>
+              <g font-size="10" font-family="'IBM Plex Mono', monospace" fill="#5E7A86" text-anchor="end"><text x="46" y="24">1.0</text><text x="46" y="88">0.5</text><text x="46" y="152">0.0</text><text x="46" y="216">-0.5</text><text x="46" y="280">-1.0</text></g>
+              <g font-size="10" font-family="'IBM Plex Mono', monospace" fill="#5E7A86" text-anchor="middle"><text x="54" y="294">0</text><text x="168.3" y="294">2</text><text x="282.7" y="294">4</text><text x="397" y="294">6</text><text x="511.3" y="294">8</text><text x="625.7" y="294">10</text><text x="740" y="294">12</text></g>
+              <text x="397" y="314" text-anchor="middle" font-size="12" font-family="'IBM Plex Sans', sans-serif" fill="#3A5A66">Time (ms)</text>
+              <text transform="translate(14 148) rotate(-90)" text-anchor="middle" font-size="12" font-family="'IBM Plex Sans', sans-serif" fill="#3A5A66">Amplitude</text>
+              <path d="M 54 148 C 90 120, 120 110, 150 148 S 210 186, 240 148 S 300 110, 330 148 S 390 186, 420 148 S 480 120, 510 148 S 570 176, 600 148 S 660 120, 700 148 L 740 148" fill="none" stroke="#8AA7B2" stroke-width="1.5" opacity="0.45"/>
+              <path d="M 54 148 L 60 108 L 68 68 L 76 48 L 84 68 L 92 108 L 100 148 L 108 188 L 116 228 L 124 248 L 132 228 L 140 188 L 148 148 L 156 108 L 164 68 L 172 48 L 180 68 L 188 108 L 196 148 L 204 188 L 212 228 L 220 248 L 228 228 L 236 188 L 244 148 L 252 108 L 260 68 L 268 48 L 276 68 L 284 108 L 292 148 L 300 188 L 308 228 L 316 248 L 324 228 L 332 188 L 340 148 L 350 100 L 362 58 L 374 48 L 386 58 L 398 100 L 410 148 L 422 196 L 434 238 L 446 248 L 458 238 L 470 196 L 482 148 L 494 100 L 506 58 L 518 48 L 530 58 L 542 100 L 554 148 L 566 196 L 578 238 L 590 248 L 602 238 L 614 196 L 626 148 L 634 108 L 642 68 L 650 48 L 658 68 L 666 108 L 674 148 L 682 188 L 690 228 L 698 248 L 706 228 L 714 188 L 722 148 L 740 148" fill="none" stroke="#1F6F86" stroke-width="2.2"/>
+              <g font-size="10" font-family="'IBM Plex Mono', monospace" fill="#6A828C" text-anchor="middle"><text x="150" y="38">bit 0 (f₀)</text><text x="430" y="38">bit 1 (f₁)</text><text x="660" y="38">bit 0 (f₀)</text></g>
+              <g stroke="#C9D9DE" stroke-dasharray="4 4"><line x1="340" y1="28" x2="340" y2="276"/><line x1="626" y1="28" x2="626" y2="276"/></g>
+              <g transform="translate(560 34)"><line x1="0" y1="0" x2="18" y2="0" stroke="#8AA7B2" stroke-width="1.5" opacity="0.7"/><text x="24" y="4" font-size="10" font-family="'IBM Plex Sans', sans-serif" fill="#5E7A86">Input</text><line x1="0" y1="16" x2="18" y2="16" stroke="#1F6F86" stroke-width="2.2"/><text x="24" y="20" font-size="10" font-family="'IBM Plex Sans', sans-serif" fill="#3A5A66">After this block</text></g>
+              <text x="62" y="36" font-size="10" font-family="'IBM Plex Sans', sans-serif" fill="#6A828C" font-style="italic">Placeholder signal (Step 2)</text>
+            </svg>
+          </div>
+          <div class="plot-nav"><button class="nav-btn">← Previous</button><span class="nav-pos mono">4 / 5</span><button class="nav-btn">Next →</button></div>
+        </div>
+        <div class="explain-area">
+          <div class="explain-block">
+            <p class="panel-label">What this block does</p>
+            <p class="explain-text">Maps each bit to one of two tones spaced by 1/Tb.</p>
+            <p class="explain-text why">BFSK is robust for underwater acoustic links where phase is unreliable.</p>
+          </div>
+          <div class="explain-block">
+            <p class="panel-label">Equation</p>
+            <div class="equation-box"><p class="equation mono">s(t) = A cos(2π f_i t),  i ∈ {0,1}</p></div>
+            <p class="panel-label" style="margin-top:12px">With current values</p>
+            <div class="equation-box substituted"><p class="equation mono">s(t) = A cos(2π · 11,800 t)  (bit 0)
+s(t) = A cos(2π · 12,200 t)  (bit 1)</p></div>
+          </div>
+          <div class="explain-block">
+            <p class="panel-label">Listen</p>
+            <div class="listen-row"><button class="listen-btn">▶ Original</button><button class="listen-btn" disabled>▶ Received (before recovery)</button><button class="listen-btn" disabled>▶ Recovered</button></div>
+            <p class="listen-note">Audio playback is wired in Step 4. Buttons show the available listen points.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
