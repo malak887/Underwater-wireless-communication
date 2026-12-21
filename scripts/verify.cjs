@@ -27,14 +27,17 @@ function ambientNoiseDb(fkHz, shipping, windMs) {
     Math.pow(10, thermal / 10);
   return 10 * Math.log10(sumLinear);
 }
-function medwinSoundSpeedMps(tempC, salinityPpt, depthM) {
+function mackenzieSoundSpeedMps(tempC, salinityPpt, depthM) {
   return (
-    1449.2 +
-    4.6 * tempC -
-    0.055 * tempC * tempC +
-    0.00029 * tempC * tempC * tempC +
-    (1.34 - 0.01 * tempC) * (salinityPpt - 35) +
-    0.016 * depthM
+    1448.96 +
+    4.591 * tempC -
+    5.304e-2 * tempC * tempC +
+    2.374e-4 * tempC * tempC * tempC +
+    1.34 * (salinityPpt - 35) +
+    1.63e-2 * depthM +
+    1.675e-7 * depthM * depthM -
+    1.025e-2 * tempC * (salinityPpt - 35) -
+    7.139e-13 * tempC * depthM * depthM * depthM
   );
 }
 
@@ -47,6 +50,10 @@ function rfAlphaNpPerM(fHz, sigmaSPerM, epsR) {
 }
 function rfAlphaDbPerM(fHz, sigmaSPerM, epsR) {
   return rfAlphaNpPerM(fHz, sigmaSPerM, epsR) * 20 * Math.log10(Math.E);
+}
+function rfReceivedPowerW(ptW, gainLinear, alphaNpPerM, distanceM) {
+  const spreadingGain = Math.pow(1 / Math.max(distanceM, 1), 2);
+  return ptW * gainLinear * spreadingGain * Math.exp(-2 * alphaNpPerM * distanceM);
 }
 
 // ---------- optical ----------
@@ -126,6 +133,26 @@ function addAwgn(signal, noiseStd, seed) {
   return out;
 }
 function bitErrorRate(a, b) { const n = Math.min(a.length, b.length); if (n === 0) return 0; let err = 0; for (let i = 0; i < n; i++) if (a[i] !== b[i]) err++; return err / n; }
+function equalizeKnownMultipath(signal, delays, gains) {
+  const out = new Float32Array(signal.length);
+  for (let n = 0; n < signal.length; n++) {
+    let sample = signal[n];
+    for (let path = 1; path < delays.length; path++) {
+      const sourceIndex = n - delays[path];
+      if (sourceIndex >= 0) sample -= gains[path] * out[sourceIndex];
+    }
+    out[n] = sample;
+  }
+  return out;
+}
+function peakNormalize(samples) {
+  let peak = 1e-9;
+  for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+  return samples.map((sample) => peak > 1e-9 ? sample / peak : sample);
+}
+function pcm8Levels(samples) {
+  return new Set(samples.map((sample) => Math.round(((Math.max(-1, Math.min(1, sample)) + 1) / 2) * 255))).size;
+}
 
 // ---------- tests ----------
 function check(name, actual, expected, tolPct) {
@@ -141,9 +168,10 @@ let allOk = true;
 allOk = check('Thorp at 10 kHz (dB/km)', thorpAlphaDbPerKm(10), 1.187) && allOk;
 allOk = check('TL at 10 kHz, 1 km (dB)', transmissionLossDb(1000, 10), 46.19) && allOk;
 allOk = check('Ambient noise at 10 kHz, s 0.5, w 5 (dB)', ambientNoiseDb(10, 0.5, 5), 46.09) && allOk;
-allOk = check('Medwin 15C, 35ppt, 10m (m/s)', medwinSoundSpeedMps(15, 35, 10), 1506.96) && allOk;
+allOk = check('Mackenzie 15C, 35ppt, 10m (m/s)', mackenzieSoundSpeedMps(15, 35, 10), 1506.85524) && allOk;
 allOk = check('RF seawater loss 1 MHz (dB/m)', rfAlphaDbPerM(1e6, 4, 80), 34.50) && allOk;
 allOk = check('RF seawater loss 20 kHz (dB/m)', rfAlphaDbPerM(20e3, 4, 80), 4.881) && allOk;
+allOk = check('RF spreading at 10 m relative to 1 m', rfReceivedPowerW(5, 1e-3, 0, 10), 5e-5) && allOk;
 {
   const pr = opticalReceivedPowerW({
     ptW: 6, etaT: 0.9, etaR: 0.9,
@@ -168,6 +196,25 @@ console.log('\n--- Demod no-noise exact recovery ---');
   const bfsk = bfskDemod(bfskSig, spb, f0, f1, fs);
   const bfskOk = bitErrorRate(bits, bfsk) === 0;
   console.log((bfskOk ? 'PASS' : 'FAIL') + '  BFSK noncoherent energy demod recovers bits exactly (no noise)'); allOk = bfskOk && allOk;
+
+  const cleanWave = bfskMod(bits, spb, f0, f1, fs);
+  const echoDelays = [0, 101, 230], echoGains = [1, 0.35, 0.18];
+  const echoedWave = new Float32Array(cleanWave.length);
+  for (let path = 0; path < echoDelays.length; path++) {
+    for (let n = echoDelays[path]; n < cleanWave.length; n++) {
+      echoedWave[n] += echoGains[path] * cleanWave[n - echoDelays[path]];
+    }
+  }
+  const equalizedWave = equalizeKnownMultipath(echoedWave, echoDelays, echoGains);
+  const equalizedBits = bfskDemod(equalizedWave, spb, f0, f1, fs);
+  const equalizerOk = bitErrorRate(bits, equalizedBits) === 0;
+  console.log((equalizerOk ? 'PASS' : 'FAIL') + '  acoustic known-path equalizer restores bits after delayed echoes');
+  allOk = equalizerOk && allOk;
+
+  const quietPcm = Array.from({ length: 64 }, (_, i) => 0.05 * Math.sin(2 * Math.PI * i / 64));
+  const pcmNormalizationOk = pcm8Levels(peakNormalize(quietPcm)) > pcm8Levels(quietPcm);
+  console.log((pcmNormalizationOk ? 'PASS' : 'FAIL') + '  filtered low-level audio uses more PCM quantization levels');
+  allOk = pcmNormalizationOk && allOk;
 
   const ook = ookDemod(ookMod(bits, 16), 16, 0.5);
   const ookOk = bitErrorRate(bits, ook) === 0;

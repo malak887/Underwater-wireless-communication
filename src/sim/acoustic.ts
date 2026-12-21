@@ -52,15 +52,18 @@ export function acousticSnrDb(params: {
   return sl - tl - nl + params.diRxDb;
 }
 
-/** Medwin sound speed (m/s). T in °C, S in ppt, D in m. */
-export function medwinSoundSpeedMps(tempC: number, salinityPpt: number, depthM: number): number {
+/** Mackenzie sound speed (m/s). T in °C, S in ppt, D in m. */
+export function mackenzieSoundSpeedMps(tempC: number, salinityPpt: number, depthM: number): number {
   return (
-    1449.2 +
-    4.6 * tempC -
-    0.055 * tempC * tempC +
-    0.00029 * tempC * tempC * tempC +
-    (1.34 - 0.01 * tempC) * (salinityPpt - 35) +
-    0.016 * depthM
+    1448.96 +
+    4.591 * tempC -
+    5.304e-2 * tempC * tempC +
+    2.374e-4 * tempC * tempC * tempC +
+    1.34 * (salinityPpt - 35) +
+    1.63e-2 * depthM +
+    1.675e-7 * depthM * depthM -
+    1.025e-2 * tempC * (salinityPpt - 35) -
+    7.139e-13 * tempC * depthM * depthM * depthM
   );
 }
 

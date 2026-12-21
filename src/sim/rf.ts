@@ -20,7 +20,10 @@ export function rfAlphaDbPerM(fHz: number, sigmaSPerM: number, epsR: number): nu
 }
 
 export function rfReceivedPowerW(ptW: number, gainLinear: number, alphaNpPerM: number, distanceM: number): number {
-  return ptW * gainLinear * Math.exp(-2 * alphaNpPerM * distanceM);
+  const referenceDistanceM = 1
+  // Geometric far-field spreading relative to the 1 m reference distance.
+  const spreadingGain = Math.pow(referenceDistanceM / Math.max(distanceM, referenceDistanceM), 2)
+  return ptW * gainLinear * spreadingGain * Math.exp(-2 * alphaNpPerM * distanceM)
 }
 
 export function rfSnrLinear(prW: number, bandwidthHz: number, noiseFigureLinear: number, tempK: number): number {

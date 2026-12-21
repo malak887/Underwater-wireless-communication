@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { Mic, Upload, Send, Settings, Waves, Radio, Sun, X, SlidersHorizontal } from 'lucide-react'
 import Rov from './components/Rov'
 import DiagramPopup, { type PopupKind, type Channel } from './components/DiagramPopup'
 import { computeLink } from './sim/link'
+import { loadCodec2, prepareSpeechPayload } from './sim/codec2'
+import type { Codec2Module } from 'arkszept-js-media/src/arkszept_codec2.js'
 
 const CHANNEL_META: Record<Channel, { icon: typeof Waves; color: string; note: string }> = {
   Acoustic: { icon: Waves, color: '#7DD3E0', note: 'Pressure waves · long reach' },
@@ -39,7 +41,7 @@ function formatBer(ber: number) {
 export default function App() {
   const [channel, setChannel] = useState<Channel>('Acoustic')
   const [txX, setTxX] = useState(260)
-  const [rxX, setRxX] = useState(1180)
+  const [rxX, setRxX] = useState(510)
   const rovY = 470
   const [dragging, setDragging] = useState<'tx' | 'rx' | null>(null)
   const [showSettings, setShowSettings] = useState(false)
@@ -48,6 +50,8 @@ export default function App() {
   const [noise, setNoise] = useState(4) // 0-10
   const [speed, setSpeed] = useState(0.5) // m/s relative
   const [message, setMessage] = useState<MessageSource>(null)
+  const [codec2, setCodec2] = useState<Codec2Module | null>(null)
+  const [codecError, setCodecError] = useState<string | null>(null)
   const [recording, setRecording] = useState(false)
   const [recordError, setRecordError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -60,6 +64,17 @@ export default function App() {
   const recordChunksRef = useRef<Blob[]>([])
   const recordStreamRef = useRef<MediaStream | null>(null)
 
+  useEffect(() => {
+    let active = true
+    loadCodec2().then((module) => {
+      if (active) setCodec2(module)
+    }).catch((error: unknown) => {
+      console.error(error)
+      if (active) setCodecError(error instanceof Error ? error.message : String(error))
+    })
+    return () => { active = false }
+  }, [])
+
   const minX = 170
   const maxX = 1270
   const minGap = 220
@@ -70,10 +85,19 @@ export default function App() {
     return Math.round((px / 10) * 10) / 10
   }, [txX, rxX])
 
+  const speechPayload = useMemo(() => {
+    if (!codec2) return null
+    const msg = message ?? { name: 'default-tone', samples: DEFAULT_MESSAGE.samples, sampleRate: DEFAULT_MESSAGE.sampleRate }
+    return prepareSpeechPayload(codec2, msg.samples, msg.sampleRate)
+  }, [codec2, message])
+
   const link = useMemo(() => {
+    if (!codec2 || !speechPayload) return null
     const msg = message ?? { name: 'default-tone', samples: DEFAULT_MESSAGE.samples, sampleRate: DEFAULT_MESSAGE.sampleRate }
     return computeLink({
       channel,
+      codec2,
+      speechPayload,
       distanceM,
       powerW: power,
       noise0to10: noise,
@@ -83,9 +107,7 @@ export default function App() {
       messageSampleRate: msg.sampleRate,
       messageName: msg.name,
     })
-  }, [channel, distanceM, power, noise, water, speed, message])
-
-  const readout = link.readout
+  }, [codec2, speechPayload, channel, distanceM, power, noise, water, speed, message])
 
   const clientToSvgX = useCallback((clientX: number) => {
     const svg = svgRef.current
@@ -242,6 +264,17 @@ export default function App() {
     }
   }, [])
 
+  if (!link) {
+    return (
+      <div className="app">
+        <p role={codecError ? 'alert' : 'status'} style={{ padding: 32, color: '#31505B' }}>
+          {codecError ? `Speech codec failed to load: ${codecError}` : 'Loading Codec2 speech codec…'}
+        </p>
+      </div>
+    )
+  }
+
+  const readout = link.readout
   const linkOpacity = clamp(1.1 - distanceM / 140, 0.15, 1)
   const midX = (txX + rxX) / 2
   const linkTopY = rovY - 30

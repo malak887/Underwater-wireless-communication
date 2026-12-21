@@ -1,7 +1,18 @@
-import { transmissionLossDb, sourceLevelDb, noiseLevelDb, acousticSnrDb, medwinSoundSpeedMps, acousticDelayMs } from './acoustic'
+import { transmissionLossDb, sourceLevelDb, noiseLevelDb, acousticSnrDb, mackenzieSoundSpeedMps, acousticDelayMs } from './acoustic'
 import { rfAlphaNpPerM, rfReceivedPowerW, rfDelayMs } from './rf'
 import { opticalReceivedPowerW, opticalSnrDb, opticalDelayMs, BEAM_ATTENUATION_PER_M } from './optical'
 import { berBfskNoncoherent, berBpskCoherent, berOok } from './comm'
+import {
+  CODEC2_BYTES_PER_FRAME_700C,
+  CODEC2_FRAME_MS_700C,
+  CODEC2_SAMPLES_PER_FRAME_700C,
+  CODEC2_SAMPLE_RATE,
+  bitsToBytes,
+  bytesToBits,
+  decodeSpeech700C,
+} from './codec2'
+import type { SpeechPayload } from './codec2'
+import type { Codec2Module } from 'arkszept-js-media/src/arkszept_codec2.js'
 export type Channel = 'Acoustic' | 'RF' | 'Laser'
 
 export type Readout = { receivedDbm: number; snrDb: number; delayMs: number; ber: number; berTheory: number }
@@ -46,18 +57,17 @@ function randn(rng: () => number) {
   return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2)
 }
 
-function makeBits(n: number, seed: number): number[] {
-  const rng = makePrng(seed)
-  const out: number[] = []
-  for (let i = 0; i < n; i++) out.push(rng() > 0.5 ? 1 : 0)
-  return out
-}
-
 function normalize(x: Float32Array): Float32Array {
   let max = 1e-9
   for (let i = 0; i < x.length; i++) max = Math.max(max, Math.abs(x[i]))
   const out = new Float32Array(x.length)
   for (let i = 0; i < x.length; i++) out[i] = x[i] / max
+  return out
+}
+
+function pcm16ToFloat(samples: Int16Array): Float32Array {
+  const out = new Float32Array(samples.length)
+  for (let i = 0; i < samples.length; i++) out[i] = samples[i] / 32768
   return out
 }
 
@@ -134,30 +144,42 @@ function lowpassSmooth(x: Float32Array, windowSize: number): Float32Array {
   return out
 }
 
-function softenAudio(x: Float32Array, sampleRate: number): Float32Array {
-  // gentle low-pass + soft clip to make DAC output listenable
-  const filtered = lowpassSmooth(x, Math.max(5, Math.floor(sampleRate / 500)))
-  const out = new Float32Array(filtered.length)
-  for (let i = 0; i < filtered.length; i++) {
-    const v = filtered[i]
-    out[i] = Math.tanh(v * 1.2) * 0.9
+function bandpassFir(x: Float32Array, sampleRate: number, fLowHz: number, fHighHz: number, taps = 101): Float32Array {
+  // Linear-phase windowed-sinc band-pass (Hamming window). Unlike a short boxcar it
+  // passes the two FSK tones with nearly equal gain, so the energy detector stays unbiased.
+  const h = new Float32Array(taps)
+  const mid = (taps - 1) / 2
+  const sinc = (f: number, m: number) => (m === 0 ? (2 * f) / sampleRate : Math.sin((2 * Math.PI * f * m) / sampleRate) / (Math.PI * m))
+  for (let k = 0; k < taps; k++) {
+    const m = k - mid
+    const w = 0.54 - 0.46 * Math.cos((2 * Math.PI * k) / (taps - 1))
+    h[k] = (sinc(fHighHz, m) - sinc(fLowHz, m)) * w
+  }
+  const out = new Float32Array(x.length)
+  const half = Math.floor(taps / 2)
+  for (let n = 0; n < x.length; n++) {
+    let acc = 0
+    for (let k = 0; k < taps; k++) {
+      const idx = n - k + half
+      if (idx >= 0 && idx < x.length) acc += x[idx] * h[k]
+    }
+    out[n] = acc
   }
   return out
 }
 
-function bitsFromMessage(msg: Float32Array, nBits: number, spb: number): number[] {
-  // Legacy 1-bit-per-symbol fallback (kept for compatibility)
-  const bits: number[] = []
-  for (let i = 0; i < nBits; i++) {
-    let acc = 0
-    let count = 0
-    for (let j = 0; j < spb; j++) { const idx = i * spb + j; if (idx < msg.length) { acc += msg[idx]; count++ } }
-    const avg = count ? acc / count : 0
-    bits.push(avg >= 0 ? 1 : 0)
+function equalizeKnownMultipath(signal: Float32Array, delays: number[], gains: number[]): Float32Array {
+  const out = new Float32Array(signal.length)
+  for (let n = 0; n < signal.length; n++) {
+    let sample = signal[n]
+    for (let path = 1; path < delays.length; path++) {
+      const sourceIndex = n - delays[path]
+      if (sourceIndex >= 0) sample -= gains[path] * out[sourceIndex]
+    }
+    out[n] = sample
   }
-  return bits
+  return out
 }
-
 
 function bitsToWave(bits: number[], spb: number): Float32Array {
   const out = new Float32Array(bits.length * spb)
@@ -177,61 +199,10 @@ function bitsToUnipolar(bits: number[], spb: number): Float32Array {
   return out
 }
 
-function sampleMessageForBits(msg: Float32Array, nBits: number, bitsPerSample = 8): Float32Array {
-  // One audio sample per PCM word. We spread each PCM word across (nBits/bitsPerSample) slots.
-  const nSamples = Math.max(1, Math.floor(nBits / bitsPerSample))
-  const out = new Float32Array(nSamples)
-  if (msg.length === 0) return out
-  // Low-pass before sampling to avoid aliasing at the effective PCM sample rate.
-  // Effective PCM rate = nSamples / (msg.length / sampleRate) ~= sampleRate*nSamples/msg.length.
-  // Use a cutoff below Nyquist (0.45 * pcmRate) => window ~= msg.length/nSamples/0.45.
-  const samplesPerPcm = msg.length / nSamples
-  const lpWin = Math.max(3, Math.floor(samplesPerPcm / 0.45))
-  const filtered = lowpassSmooth(msg, lpWin)
-  for (let i = 0; i < nSamples; i++) {
-    const center = Math.floor((i + 0.5) * (filtered.length / nSamples))
-    let acc = 0
-    let count = 0
-    const half = Math.max(1, Math.floor(samplesPerPcm / 4))
-    for (let j = center - half; j <= center + half; j++) {
-      if (j >= 0 && j < filtered.length) { acc += filtered[j]; count++ }
-    }
-    out[i] = count ? acc / count : filtered[Math.min(filtered.length - 1, center)]
-  }
-  // normalize
-  let max = 1e-9
-  for (let i = 0; i < out.length; i++) max = Math.max(max, Math.abs(out[i]))
-  if (max > 1) for (let i = 0; i < out.length; i++) out[i] = out[i] / max
-  return out
-}
-
-function encodePcmBits(samples: Float32Array, bitsPerSample = 8): number[] {
-  const levels = (1 << bitsPerSample) - 1
-  const bits: number[] = []
-  for (let i = 0; i < samples.length; i++) {
-    const v = Math.max(-1, Math.min(1, samples[i]))
-    const q = Math.round(((v + 1) / 2) * levels)
-    for (let b = bitsPerSample - 1; b >= 0; b--) bits.push((q >> b) & 1)
-  }
-  return bits
-}
-
-function decodePcmBits(bits: number[], bitsPerSample = 8): Float32Array {
-  const levels = (1 << bitsPerSample) - 1
-  const n = Math.floor(bits.length / bitsPerSample)
-  const out = new Float32Array(n)
-  for (let i = 0; i < n; i++) {
-    let q = 0
-    for (let b = 0; b < bitsPerSample; b++) {
-      q = (q << 1) | (bits[i * bitsPerSample + b] ? 1 : 0)
-    }
-    out[i] = (q / levels) * 2 - 1
-  }
-  return out
-}
-
 export function computeLink(params: {
   channel: Channel
+  codec2: Codec2Module
+  speechPayload: SpeechPayload
   distanceM: number
   powerW: number
   noise0to10: number
@@ -241,49 +212,54 @@ export function computeLink(params: {
   messageSampleRate?: number
   messageName?: string
 }): LinkResult {
-  const { channel, distanceM, powerW, noise0to10, water, speedMps, messageSamples, messageSampleRate } = params
+  const { channel, codec2, speechPayload, distanceM, powerW, noise0to10, water, speedMps, messageSamples, messageSampleRate } = params
   const d = Math.max(1, distanceM)
   const meta: Record<string, string | number> = { distanceM: d, powerW, noise0to10, water, speedMps }
+  const sourceSamples = messageSamples && messageSamples.length > 0 && messageSampleRate && messageSampleRate > 0
+    ? messageSamples
+    : makeMessageWave(57600, 48000)
+  const sourceSampleRate = messageSampleRate && messageSampleRate > 0 ? messageSampleRate : 48000
+  const msg = speechPayload.input
+  const sampled = speechPayload.decoded
+  const commBits = bytesToBits(speechPayload.encoded)
+  const nBits = commBits.length
+  const originalPlayback = prepareOriginalPlayback(messageSamples, messageSampleRate, msg, CODEC2_SAMPLE_RATE)
+  const frameCount = speechPayload.frameCount
+  const sourceDurationSec = sourceSamples.length / sourceSampleRate
+  meta.codec = 'Codec2 700C'
+  meta.codecSampleRate = CODEC2_SAMPLE_RATE
+  meta.codecFrames = frameCount
+  meta.codecFrameMs = CODEC2_FRAME_MS_700C
+  meta.codecFrameSamples = CODEC2_SAMPLES_PER_FRAME_700C
+  meta.codecBytesPerFrame = CODEC2_BYTES_PER_FRAME_700C
+  meta.codecBitRate = 700
+  meta.codecTransportBitRate = 800
+  meta.sourceDurationSec = sourceDurationSec
 
   if (channel === 'Acoustic') {
     const fkHz = 12
     const bandwidthHz = 4000
+    const bitRate = 2000
     const shipping = 0.5
     const windMs = (noise0to10 / 10) * 15
     const sl = sourceLevelDb(powerW, 0)
     const tl = transmissionLossDb(d, fkHz)
     const nl = noiseLevelDb(fkHz, shipping, windMs, bandwidthHz)
     const sensitivityDb = -160
-    const receivedDbm = sl - tl + sensitivityDb - 120
+    const receivedPressureMicroPa = Math.pow(10, (sl - tl) / 20)
+    const receivedVoltageVrms = receivedPressureMicroPa * Math.pow(10, sensitivityDb / 20)
+    const receivedDbm = 10 * Math.log10((receivedVoltageVrms * receivedVoltageVrms / 50) * 1000)
     const snrDb = acousticSnrDb({ pAcousticW: powerW, diTxDb: 0, dM: d, fkHz, shipping, windMs, bandwidthHz, diRxDb: 0 })
-    const cSound = medwinSoundSpeedMps(15, 35, 10)
+    const cSound = mackenzieSoundSpeedMps(15, 35, 10)
     const delayMs = acousticDelayMs(d, cSound)
     const snrLin = Math.pow(10, snrDb / 10)
-    const berTheory = clamp(berBfskNoncoherent(snrLin), 1e-9, 0.5)
+    const ebn0Lin = snrLin * (bandwidthHz / bitRate)
+    const berTheory = clamp(berBfskNoncoherent(ebn0Lin), 1e-9, 0.5)
 
     // signal
-    const bitRate = 2000
     const sampleRate = 48000
     const spb = Math.round(sampleRate / bitRate)
-    const bitsPerSample = 8
-    const nSamplesMsg = 300 // 300*8 = 2400 bits = 1.2s at 2000 bit/s
-    const nBits = nSamplesMsg * bitsPerSample
-    const bits = makeBits(nBits, 11)
     const total = nBits * spb
-    // message: user-picked/recorded audio if provided, otherwise a synthetic tone
-    // For the audio demo we limit content to a band that the bit rate can represent.
-    const msg = makeMessageWave(total, sampleRate, messageSamples, messageSampleRate, 180)
-    // PCM source samples (one per 8-bit word) -> bits -> DAC back to waveform for plots
-    const msgSamples = sampleMessageForBits(msg, nBits, bitsPerSample)
-    const commBits = encodePcmBits(msgSamples, bitsPerSample)
-    const sampled = new Float32Array(total)
-    const dac = decodePcmBits(commBits, bitsPerSample)
-    for (let i = 0; i < dac.length; i++) {
-      for (let j = 0; j < spb * bitsPerSample; j++) {
-        const idx = i * spb * bitsPerSample + j
-        if (idx < total) sampled[idx] = dac[i]
-      }
-    }
     const bitWave = bitsToWave(commBits, spb)
     // BFSK mod
     const f0 = fkHz * 1000 - bitRate / 2
@@ -308,10 +284,12 @@ export function computeLink(params: {
     const gains = [1.0, 0.35, 0.18]
     for (let k = 0; k < delays.length; k++) { const dl = delays[k]; const g = gains[k]; for (let n = dl; n < total; n++) afterMp[n] += g * afterLoss[n - dl] }
     // doppler (resample-like phase shift approximation)
+    // Resample by the factor (1 + v/c): closing motion compresses time, so the
+    // received waveform is r[n] = s[n*(1+v/c)] (received pitch rises).
     const doppler = 1 + speedMps / cSound
     const afterDop = new Float32Array(total)
     for (let n = 0; n < total; n++) {
-      const src = n / doppler
+      const src = n * doppler
       const i0 = Math.floor(src)
       const i1 = Math.min(total - 1, i0 + 1)
       const frac = src - i0
@@ -329,52 +307,45 @@ export function computeLink(params: {
 
     // rx sensor (same signal)
     const sensor = afterNoise.slice(0)
-    // filter (simple moving average band-ish lowpass for viz)
-    const filt = new Float32Array(total)
-    const win = 3
-    for (let n = 0; n < total; n++) { let acc = 0; let c = 0; for (let k = -win; k <= win; k++) { const idx = n + k; if (idx >= 0 && idx < total) { acc += sensor[idx]; c++ } } filt[n] = acc / c }
-    // sync (same as filt for this short sim, but show aligned window)
-    const sync = filt.slice(0)
+    // filter: band-pass around the BFSK tones (10-14 kHz), as the block equation states.
+    // A short boxcar here tilts the two tones by ~10 dB and biases the energy detector.
+    const filt = bandpassFir(sensor, sampleRate, f0 - 1000, f1 + 1000)
+    // sync: timing/clock recovery. The Doppler drift is known in this simulator, so
+    // compensate it exactly: y[n] = r[n/D] undoes the channel's r[n] = s[n*D].
+    const sync = new Float32Array(total)
+    for (let n = 0; n < total; n++) {
+      const src = n / doppler
+      const i0 = Math.floor(src)
+      const i1 = Math.min(total - 1, i0 + 1)
+      const frac = src - i0
+      sync[n] = filt[clamp(i0, 0, total - 1)] * (1 - frac) + filt[i1] * frac
+    }
+    const equalized = equalizeKnownMultipath(sync, delays, gains)
     // demod noncoherent
     const recovered: number[] = []
     for (let i = 0; i < nBits; i++) {
       let e0c = 0, e1c = 0, e0s = 0, e1s = 0
-      for (let j = 0; j < spb; j++) { const idx = i * spb + j; const t = idx / sampleRate; const sv = sync[idx]; e0c += sv * Math.cos(2*Math.PI*f0*t); e1c += sv * Math.cos(2*Math.PI*f1*t); e0s += sv * Math.sin(2*Math.PI*f0*t); e1s += sv * Math.sin(2*Math.PI*f1*t) }
+      for (let j = 0; j < spb; j++) { const idx = i * spb + j; const t = idx / sampleRate; const sv = equalized[idx]; e0c += sv * Math.cos(2*Math.PI*f0*t); e1c += sv * Math.cos(2*Math.PI*f1*t); e0s += sv * Math.sin(2*Math.PI*f0*t); e1s += sv * Math.sin(2*Math.PI*f1*t) }
       recovered.push((e1c*e1c+e1s*e1s) >= (e0c*e0c+e0s*e0s) ? 1 : 0)
     }
     let err = 0; for (let i = 0; i < nBits; i++) if (recovered[i] !== commBits[i]) err++
     const berSim = err / nBits
     const recoveredWave = bitsToWave(recovered, spb)
-    // recovered audio: decode recovered PCM bits back to waveform
-    const recoveredAudio = new Float32Array(total)
-    const recDac = decodePcmBits(recovered, bitsPerSample)
-    for (let i = 0; i < recDac.length; i++) {
-      for (let j = 0; j < spb * bitsPerSample; j++) {
-        const idx = i * spb * bitsPerSample + j
-        if (idx < total) recoveredAudio[idx] = recDac[i]
-      }
-    }
-    // smooth to reduce 8-bit/hold stepping artifacts
-    const smoothedRecovered = softenAudio(recoveredAudio, sampleRate)
-    for (let i = 0; i < total; i++) recoveredAudio[i] = smoothedRecovered[i]
-    // original audio is the full-rate source message (what the user picked/recorded)
-    const originalAudio = new Float32Array(total)
-    for (let i = 0; i < total; i++) originalAudio[i] = msg[i]
+    const recoveredAudio = pcm16ToFloat(decodeSpeech700C(codec2, bitsToBytes(recovered)))
 
     meta.sl = sl; meta.tl = tl; meta.nl = nl; meta.fkHz = fkHz; meta.bandwidthHz = bandwidthHz; meta.cSound = cSound; meta.f0 = f0; meta.f1 = f1; meta.windMs = windMs
+    meta.echoDelay1Samples = delays[1]; meta.echoDelay2Samples = delays[2]; meta.echoGain1 = gains[1]; meta.echoGain2 = gains[2]
     meta.delayMs = delayMs
 
     const readout: Readout = { receivedDbm, snrDb, delayMs, ber: clamp(Math.max(berSim, berTheory * 0.5), 1e-9, 0.5), berTheory }
     // prefer simulated BER when meaningful, else theory
     readout.ber = clamp(berSim > 0 ? berSim : berTheory, 1e-9, 0.5)
 
-    const originalPlayback = prepareOriginalPlayback(messageSamples, messageSampleRate, msg, sampleRate)
-
     return {
       readout,
       tx: {
-        msg: { input: normalize(msg), output: normalize(msg), sampleRate, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
-        samp: { input: normalize(msg), output: normalize(sampled), sampleRate, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
+        msg: { input: normalize(msg), output: normalize(msg), sampleRate: CODEC2_SAMPLE_RATE, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
+        samp: { input: normalize(msg), output: normalize(sampled), sampleRate: CODEC2_SAMPLE_RATE, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
         bits: { input: normalize(sampled), output: normalize(bitWave), sampleRate, labelX: 'Time (s)', labelY: 'Level', domain: 'time' },
         mod: { input: normalize(bitWave), output: normalize(mod), sampleRate, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
         txd: { input: normalize(mod), output: normalize(tx), sampleRate, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
@@ -389,17 +360,18 @@ export function computeLink(params: {
         sensor: { input: normalize(afterNoise), output: normalize(sensor), sampleRate, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
         filt: { input: normalize(sensor), output: normalize(filt), sampleRate, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
         sync: { input: normalize(filt), output: normalize(sync), sampleRate, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
-        demod: { input: normalize(sync), output: normalize(recoveredWave), sampleRate, labelX: 'Time (s)', labelY: 'Level', domain: 'time' },
-        dec: { input: normalize(recoveredWave), output: normalize(recoveredWave), sampleRate, labelX: 'Time (s)', labelY: 'Level', domain: 'time' },
-        audio: { input: normalize(msg), output: normalize(recoveredAudio.length ? recoveredAudio : recoveredWave), sampleRate, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
+        eq: { input: normalize(sync), output: normalize(equalized), sampleRate, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
+        demod: { input: normalize(equalized), output: normalize(recoveredWave), sampleRate, labelX: 'Time (s)', labelY: 'Level', domain: 'time' },
+        dec:   { input: normalize(recoveredWave), output: normalize(recoveredAudio), sampleRate: CODEC2_SAMPLE_RATE, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
+        audio: { input: normalize(recoveredAudio), output: normalize(recoveredAudio), sampleRate: CODEC2_SAMPLE_RATE, labelX: 'Time (s)', labelY: 'Amplitude', domain: 'time' },
       },
       originalAudio: originalPlayback.audio,
       receivedAudio: normalize(afterNoise),
       recoveredAudio: normalize(recoveredAudio),
-      audioSampleRate: sampleRate,
+      audioSampleRate: CODEC2_SAMPLE_RATE,
       originalSampleRate: originalPlayback.sampleRate,
       airtimeSeconds: nBits / bitRate,
-      airtimeNote: `Simulated ${nBits} bits at ${bitRate} bit/s (8-bit PCM => ${bitRate/8} samples/s audio). Full airtime for this segment: ${(nBits/bitRate).toFixed(3)} s.`,
+      airtimeNote: `Codec2 700C: ${frameCount} speech frames at 40 ms each (${nBits} transmitted bits, 800 bit/s after byte framing; codec rate 700 bit/s). Acoustic symbols are simulated at ${bitRate} bit/s; airtime: ${(nBits/bitRate).toFixed(3)} s.`,
       meta,
     }
   }
@@ -425,21 +397,7 @@ export function computeLink(params: {
     const bitRate = 1000
     const sampleRate = 16000
     const spb = Math.round(sampleRate / bitRate)
-    const bitsPerSample = 8
-    const nSamplesMsg = 150 // 150*8 = 1200 bits = 1.2s at 1000 bit/s
-    const nBits = nSamplesMsg * bitsPerSample
     const total = nBits * spb
-    const msg = makeMessageWave(total, sampleRate, messageSamples, messageSampleRate, 120)
-    const msgSamples = sampleMessageForBits(msg, nBits, bitsPerSample)
-    const commBits = encodePcmBits(msgSamples, bitsPerSample)
-    const sampled = new Float32Array(total)
-    const dac = decodePcmBits(commBits, bitsPerSample)
-    for (let i = 0; i < dac.length; i++) {
-      for (let j = 0; j < spb * bitsPerSample; j++) {
-        const idx = i * spb * bitsPerSample + j
-        if (idx < total) sampled[idx] = dac[i]
-      }
-    }
     const bitWave = bitsToWave(commBits, spb)
     const mod = bitWave.slice(0) // BPSK baseband +/-1
     const tx = new Float32Array(total); for(let i=0;i<total;i++) tx[i]=mod[i]*Math.sqrt(Math.max(0.001,powerW))
@@ -460,25 +418,16 @@ export function computeLink(params: {
     for (let i=0;i<nBits;i++){ let acc=0; for(let j=0;j<spb;j++) acc+=sync[i*spb+j]; recovered.push(acc>=0?1:0) }
     let err=0; for(let i=0;i<nBits;i++) if(recovered[i]!==commBits[i]) err++
     const recoveredWave = bitsToWave(recovered, spb)
-    const recoveredAudio = new Float32Array(total)
-    const recDac = decodePcmBits(recovered, bitsPerSample)
-    for (let i = 0; i < recDac.length; i++) {
-      for (let j = 0; j < spb * bitsPerSample; j++) {
-        const idx = i * spb * bitsPerSample + j
-        if (idx < total) recoveredAudio[idx] = recDac[i]
-      }
-    }
+    const recoveredAudio = pcm16ToFloat(decodeSpeech700C(codec2, bitsToBytes(recovered)))
 
-    meta.sigma=sigma; meta.epsR=epsR; meta.fHz=fHz; meta.bandwidthHz=bandwidthHz; meta.gainLinear=gainLinear; meta.noiseFigureDb=10; meta.alphaNpPerM=alpha; meta.alphaDbPerM=alpha*20*Math.log10(Math.E); meta.prW=prW
+    meta.sigma=sigma; meta.epsR=epsR; meta.fHz=fHz; meta.bandwidthHz=bandwidthHz; meta.gainLinear=gainLinear; meta.referenceDistanceM=1; meta.noiseFigureDb=10; meta.alphaNpPerM=alpha; meta.alphaDbPerM=alpha*20*Math.log10(Math.E); meta.prW=prW
     const readout: Readout = { receivedDbm, snrDb, delayMs, ber: clamp(err>0?err/nBits:berTheory,1e-9,0.5), berTheory }
-
-    const originalPlayback = prepareOriginalPlayback(messageSamples, messageSampleRate, msg, sampleRate)
 
     return {
       readout,
       tx: {
-        msg: { input: normalize(msg), output: normalize(msg), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
-        samp:{ input: normalize(msg), output: normalize(sampled), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
+        msg: { input: normalize(msg), output: normalize(msg), sampleRate: CODEC2_SAMPLE_RATE, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
+        samp:{ input: normalize(msg), output: normalize(sampled), sampleRate: CODEC2_SAMPLE_RATE, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
         bits:{ input: normalize(sampled), output: normalize(bitWave), sampleRate, labelX:'Time (s)', labelY:'Level', domain:'time' },
         mod: { input: normalize(bitWave), output: normalize(mod), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
         txd: { input: normalize(mod), output: normalize(tx), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
@@ -493,17 +442,18 @@ export function computeLink(params: {
         sensor:{ input: normalize(afterNoise), output: normalize(sensor), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
         filt:  { input: normalize(sensor), output: normalize(filt), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
         sync:  { input: normalize(filt), output: normalize(sync), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
+        eq:    { input: normalize(sync), output: normalize(sync), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
         demod: { input: normalize(sync), output: normalize(recoveredWave), sampleRate, labelX:'Time (s)', labelY:'Level', domain:'time' },
-        dec:   { input: normalize(recoveredWave), output: normalize(recoveredWave), sampleRate, labelX:'Time (s)', labelY:'Level', domain:'time' },
-        audio: { input: normalize(msg), output: normalize(recoveredAudio), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
+        dec:   { input: normalize(recoveredWave), output: normalize(recoveredAudio), sampleRate: CODEC2_SAMPLE_RATE, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
+        audio: { input: normalize(recoveredAudio), output: normalize(recoveredAudio), sampleRate: CODEC2_SAMPLE_RATE, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
       },
       originalAudio: originalPlayback.audio,
       receivedAudio: normalize(afterNoise),
       recoveredAudio: normalize(recoveredAudio),
-      audioSampleRate: sampleRate,
+      audioSampleRate: CODEC2_SAMPLE_RATE,
       originalSampleRate: originalPlayback.sampleRate,
       airtimeSeconds: nBits/bitRate,
-      airtimeNote: `Simulated ${nBits} bits at ${bitRate} bit/s (8-bit PCM => ${bitRate/8} samples/s audio). Full airtime for this segment: ${(nBits/bitRate).toFixed(3)} s.`,
+      airtimeNote: `Codec2 700C: ${frameCount} speech frames at 40 ms each (${nBits} transmitted bits, 800 bit/s after byte framing; codec rate 700 bit/s). RF symbols are simulated at ${bitRate} bit/s; airtime: ${(nBits/bitRate).toFixed(3)} s.`,
       meta,
     }
   }
@@ -524,27 +474,13 @@ export function computeLink(params: {
   const bitRate = 2000
   const sampleRate = 48000
   const spb = Math.round(sampleRate/bitRate)
-  const bitsPerSample = 8
-  const nSamplesMsg = 300 // 300*8 = 2400 bits
-  const nBits = nSamplesMsg * bitsPerSample
   const total = nBits * spb
-  const msg = makeMessageWave(total, sampleRate, messageSamples, messageSampleRate, 180)
-  const msgSamples = sampleMessageForBits(msg, nBits, bitsPerSample)
-  const commBits = encodePcmBits(msgSamples, bitsPerSample)
-  const sampled = new Float32Array(total)
-  const dac = decodePcmBits(commBits, bitsPerSample)
-  for (let i = 0; i < dac.length; i++) {
-    for (let j = 0; j < spb * bitsPerSample; j++) {
-      const idx = i * spb * bitsPerSample + j
-      if (idx < total) sampled[idx] = dac[i]
-    }
-  }
   const bitWave = bitsToUnipolar(commBits, spb)
   const mod = bitWave.slice(0) // OOK intensity
   const tx = new Float32Array(total); for(let i=0;i<total;i++) tx[i]=mod[i]*Math.max(0.1,powerW)
-  // channel loss in amplitude proxy consistent with optical received power ratio
+  // OOK samples represent optical intensity, so apply the received-power ratio directly.
   const refPr = opticalReceivedPowerW({ ptW: Math.max(0.1,powerW), etaT:0.9, etaR:0.9, apertureAreaM2:Math.PI*Math.pow(0.025,2), distanceM:1, fullBeamAngleDeg:10, cosPsi:1, cPerM })
-  const ampScale = Math.sqrt(prW / Math.max(1e-30, refPr))
+  const ampScale = prW / Math.max(1e-30, refPr)
   const afterLoss = new Float32Array(total); for(let i=0;i<total;i++) afterLoss[i]=tx[i]*ampScale
   const afterMp = afterLoss.slice(0) // minimal multipath for optical
   const afterDop = afterLoss.slice(0)
@@ -563,25 +499,16 @@ export function computeLink(params: {
   for (let i=0;i<nBits;i++){ let acc=0; for(let j=0;j<spb;j++) acc+=sync[i*spb+j]; recovered.push((acc/spb) >= onLevel*0.5 ? 1:0) }
   let err=0; for(let i=0;i<nBits;i++) if(recovered[i]!==commBits[i]) err++
   const recoveredWave = bitsToUnipolar(recovered, spb)
-  const recoveredAudio = new Float32Array(total)
-  const recDac = decodePcmBits(recovered, bitsPerSample)
-  for (let i = 0; i < recDac.length; i++) {
-    for (let j = 0; j < spb * bitsPerSample; j++) {
-      const idx = i * spb * bitsPerSample + j
-      if (idx < total) recoveredAudio[idx] = recDac[i]
-    }
-  }
+  const recoveredAudio = pcm16ToFloat(decodeSpeech700C(codec2, bitsToBytes(recovered)))
 
   meta.cPerM=cPerM; meta.prW=prW; meta.responsivity=0.4; meta.pbg=pbg; meta.fullBeamDeg=10; meta.apertureM=0.05
   const readout: Readout = { receivedDbm, snrDb, delayMs, ber: clamp(err>0?err/nBits:berTheory,1e-9,0.5), berTheory }
 
-  const originalPlayback = prepareOriginalPlayback(messageSamples, messageSampleRate, msg, sampleRate)
-
   return {
     readout,
     tx: {
-      msg: { input: normalize(msg), output: normalize(msg), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
-      samp:{ input: normalize(msg), output: normalize(sampled), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
+      msg: { input: normalize(msg), output: normalize(msg), sampleRate: CODEC2_SAMPLE_RATE, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
+      samp:{ input: normalize(msg), output: normalize(sampled), sampleRate: CODEC2_SAMPLE_RATE, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
       bits:{ input: normalize(sampled), output: normalize(bitWave), sampleRate, labelX:'Time (s)', labelY:'Level', domain:'time' },
       mod: { input: normalize(bitWave), output: normalize(mod), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
       txd: { input: normalize(mod), output: normalize(tx), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
@@ -596,17 +523,18 @@ export function computeLink(params: {
       sensor:{ input: normalize(afterNoise), output: normalize(sensor), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
       filt:  { input: normalize(sensor), output: normalize(filt), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
       sync:  { input: normalize(filt), output: normalize(sync), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
+      eq:    { input: normalize(sync), output: normalize(sync), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
       demod: { input: normalize(sync), output: normalize(recoveredWave), sampleRate, labelX:'Time (s)', labelY:'Level', domain:'time' },
-      dec:   { input: normalize(recoveredWave), output: normalize(recoveredWave), sampleRate, labelX:'Time (s)', labelY:'Level', domain:'time' },
-      audio: { input: normalize(msg), output: normalize(recoveredAudio), sampleRate, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
+      dec:   { input: normalize(recoveredWave), output: normalize(recoveredAudio), sampleRate: CODEC2_SAMPLE_RATE, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
+      audio: { input: normalize(recoveredAudio), output: normalize(recoveredAudio), sampleRate: CODEC2_SAMPLE_RATE, labelX:'Time (s)', labelY:'Amplitude', domain:'time' },
     },
     originalAudio: originalPlayback.audio,
     receivedAudio: normalize(afterNoise),
     recoveredAudio: normalize(recoveredAudio),
-    audioSampleRate: sampleRate,
+    audioSampleRate: CODEC2_SAMPLE_RATE,
     originalSampleRate: originalPlayback.sampleRate,
     airtimeSeconds: nBits/realBitRate,
-    airtimeNote: `Simulated ${nBits} bits at a visual rate of ${bitRate} bit/s (8-bit PCM => ${bitRate/8} samples/s audio). Full airtime at ${realBitRate.toLocaleString()} bit/s: ${(nBits/realBitRate).toExponential(2)} s.`,
+    airtimeNote: `Codec2 700C: ${frameCount} speech frames at 40 ms each (${nBits} transmitted bits, 800 bit/s after byte framing; codec rate 700 bit/s). Visual symbols are simulated at ${bitRate} bit/s; optical airtime at ${realBitRate.toLocaleString()} bit/s: ${(nBits/realBitRate).toExponential(2)} s.`,
     meta,
   }
 }

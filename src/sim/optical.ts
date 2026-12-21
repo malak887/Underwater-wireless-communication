@@ -9,8 +9,8 @@ const K_B = 1.380649e-23; // J/K
 export const BEAM_ATTENUATION_PER_M: Record<'pure' | 'clear' | 'coastal' | 'turbid', number> = {
   pure: 0.056,
   clear: 0.151,
-  coastal: 0.305,
-  turbid: 2.17,
+  coastal: 0.398,
+  turbid: 2.19,
 };
 
 export function geometricGain(apertureAreaM2: number, distanceM: number, fullBeamAngleDeg: number, cosPsi: number): number {
