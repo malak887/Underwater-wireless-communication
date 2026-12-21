@@ -900,3 +900,8 @@ p, h1, h2, h3, h4, h5, h6 {
   .plot-frame { min-height: 280px; }
   .modal-title { font-size: 24px; }
 }
+
+
+.plot-canvas{width:100%;height:340px;display:block;}
+.katex-eq .katex-display{margin:0;}
+.katex-eq{overflow-x:auto;overflow-y:hidden;}

@@ -2,10 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Mic, Upload, Send, Settings, Waves, Radio, Sun, X, SlidersHorizontal } from 'lucide-react'
 import Rov from './components/Rov'
 import DiagramPopup, { type PopupKind, type Channel } from './components/DiagramPopup'
-import { transmissionLossDb, sourceLevelDb, noiseLevelDb, acousticSnrDb, medwinSoundSpeedMps, acousticDelayMs } from './sim/acoustic'
-import { rfAlphaNpPerM, rfReceivedPowerW, rfDelayMs } from './sim/rf'
-import { opticalReceivedPowerW, opticalSnrDb, opticalDelayMs, BEAM_ATTENUATION_PER_M } from './sim/optical'
-import { berBfskNoncoherent, berBpskCoherent, berOok } from './sim/comm'
+import { computeLink } from './sim/link'
 
 const CHANNEL_META: Record<Channel, { icon: typeof Waves; color: string; note: string }> = {
   Acoustic: { icon: Waves, color: '#7DD3E0', note: 'Pressure waves · long reach' },
@@ -17,73 +14,6 @@ const SAMPLES = ['whale-call.wav', 'ping-sequence.wav', 'voice-note.wav']
 
 function clamp(n: number, a: number, b: number) {
   return Math.max(a, Math.min(b, n))
-}
-
-const K_B = 1.380649e-23
-
-// Readouts from the real channel calculations (Step 3).
-function computeReadout(channel: Channel, distanceM: number, powerW: number, noiseLevel0to10: number, water: 'Clear' | 'Coastal' | 'Turbid', _speedMps: number) {
-  const d = Math.max(1, distanceM)
-  let receivedDbm: number
-  let snrDb: number
-  let delayMs: number
-  let ber: number
-
-  if (channel === 'Acoustic') {
-    const fkHz = 12
-    const bandwidthHz = 4000
-    const shipping = 0.5
-    // Noise slider (0..10) maps to wind speed (0..15 m/s) as an ambient-noise control.
-    const windMs = (noiseLevel0to10 / 10) * 15
-    const sl = sourceLevelDb(powerW, 0)
-    const tl = transmissionLossDb(d, fkHz)
-    const nl = noiseLevelDb(fkHz, shipping, windMs, bandwidthHz)
-    // Hydrophone sensitivity reference maps acoustic SPL to an electrical dBm-equivalent for display.
-    const sensitivityDb = -160 // dB re 1 V/uPa (display reference)
-    receivedDbm = sl - tl + sensitivityDb - 120
-    snrDb = acousticSnrDb({ pAcousticW: powerW, diTxDb: 0, dM: d, fkHz, shipping, windMs, bandwidthHz, diRxDb: 0 })
-    const cSound = medwinSoundSpeedMps(15, 35, 10)
-    delayMs = acousticDelayMs(d, cSound)
-    const snrLin = Math.pow(10, snrDb / 10)
-    ber = berBfskNoncoherent(snrLin)
-  } else if (channel === 'RF') {
-    const sigma = 4 // S/m seawater
-    const epsR = 80
-    const fHz = 10000 // 10 kHz default
-    const bandwidthHz = 1000
-    const tempK = 293
-    const noiseFigureLinear = 10 // 10 dB, stated assumption
-    const gainLinear = 1e-3 // small effective gain in water, stated assumption
-    const alpha = rfAlphaNpPerM(fHz, sigma, epsR)
-    const prW = rfReceivedPowerW(powerW, gainLinear, alpha, d)
-    receivedDbm = 10 * Math.log10(Math.max(1e-30, prW) * 1000)
-    // Noise slider scales an extra environment-noise factor (what-if control).
-    const extraNoise = Math.pow(10, noiseLevel0to10 / 10)
-    const snrLin = (prW / (K_B * tempK * bandwidthHz * noiseFigureLinear)) / extraNoise
-    snrDb = 10 * Math.log10(Math.max(1e-30, snrLin))
-    delayMs = rfDelayMs(d, sigma, epsR, fHz)
-    ber = berBpskCoherent(snrLin)
-  } else {
-    const waterKey = water.toLowerCase() as 'clear' | 'coastal' | 'turbid'
-    const cPerM = BEAM_ATTENUATION_PER_M[waterKey]
-    const prW = opticalReceivedPowerW({
-      ptW: Math.max(0.1, powerW),
-      etaT: 0.9, etaR: 0.9,
-      apertureAreaM2: Math.PI * Math.pow(0.025, 2),
-      distanceM: d, fullBeamAngleDeg: 10, cosPsi: 1,
-      cPerM,
-    })
-    receivedDbm = 10 * Math.log10(Math.max(1e-30, prW) * 1000)
-    // Noise slider scales background light as a practical water-noise control.
-    const pbg = 1e-6 * Math.pow(10, noiseLevel0to10 / 5)
-    const snrLin = Math.pow(10, opticalSnrDb({ prW, responsivityAPerW: 0.4, backgroundPowerW: pbg, darkCurrentA: 1e-9, bandwidthHz: 10e6, loadResistanceOhm: 50, tempK: 293 }) / 10)
-    snrDb = 10 * Math.log10(Math.max(1e-30, snrLin))
-    delayMs = opticalDelayMs(d)
-    ber = berOok(snrLin)
-  }
-
-  ber = clamp(ber, 1e-9, 0.5)
-  return { receivedDbm, snrDb, delayMs, ber }
 }
 
 function formatBer(ber: number) {
@@ -122,9 +52,11 @@ export default function App() {
     return Math.round((px / 10) * 10) / 10
   }, [txX, rxX])
 
-  const readout = useMemo(() => {
-    return computeReadout(channel, distanceM, power, noise, water, speed)
+  const link = useMemo(() => {
+    return computeLink({ channel, distanceM, powerW: power, noise0to10: noise, water, speedMps: speed })
   }, [channel, distanceM, power, noise, water, speed])
+
+  const readout = link.readout
 
   const clientToSvgX = useCallback((clientX: number) => {
     const svg = svgRef.current
@@ -629,6 +561,7 @@ export default function App() {
         <DiagramPopup
           kind={popup}
           channel={channel}
+          link={link}
           onClose={() => setPopup(null)}
         />
       )}
